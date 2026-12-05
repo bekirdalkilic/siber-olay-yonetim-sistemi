@@ -8,9 +8,9 @@ ZAMAN_DESENI = re.compile(r"^(?P<zaman>[A-Z][a-z]{2}\s+\d{1,2}\s+\d{2}:\d{2}:\d{
 SSH_DESENI = re.compile(
     r"(?P<durum>Failed|Accepted) (?P<yontem>\S+) for "
     r"(?P<gecersiz>invalid user )?"
-    r"(?P<kullanici>\S+) "
+    r"(?P<kullanici>.+) "
     r"from (?P<ip>\S+) "
-    r"port (?P<port>\d+)\b"
+    r"port (?P<port>\d+) ssh2(?::.*)?$"
 )
 
 DURUM_ADLARI = {"Failed": "basarisiz", "Accepted": "basarili"}

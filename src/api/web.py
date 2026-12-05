@@ -1,13 +1,17 @@
 """Web arayüzü: giriş, çıkış ve rol bazlı sayfalar (Flask Blueprint).
 
 Akış: /giris -> CSRF kontrolü -> giris_isle -> oturum -> /yonetici (yetki=1) ya da /analist (yetki=0)
+/yonetici sayfası veritabanındaki son olayları tablo olarak listeler.
+/analist sayfası (ANALYST_EVENTS_ENABLED açıksa) yalnızca giriş yapan analiste atanmış olayları listeler.
 """
 import hmac
 import secrets
+from datetime import timedelta, timezone
 
 import psycopg
 from flask import Blueprint, current_app, redirect, render_template, request, session, url_for
 
+from src.api.db import analist_olaylari_acik_mi, analistin_olaylarini_getir, son_olaylari_getir
 from src.api.kullanici import giris_isle, kullanici_getir
 
 web = Blueprint("web", __name__)
@@ -42,6 +46,16 @@ def csrf_gecerli_mi():
 @web.app_context_processor
 def sablon_degiskenleri():
     return {"csrf_token": csrf_token}
+
+
+# Veritabanında zamanlar saat dilimli tutulur; panelde Türkiye saatiyle (UTC+03:00) gösterilir.
+GOSTERIM_SAAT_DILIMI = timezone(timedelta(hours=3))
+
+
+@web.app_template_filter("zaman")
+def zaman_yaz(zaman):
+    """Saat dilimli datetime'ı "2026-11-24 13:58:18" biçiminde (UTC+03:00) yazar."""
+    return zaman.astimezone(GOSTERIM_SAAT_DILIMI).strftime("%Y-%m-%d %H:%M:%S")
 
 
 # ---------- yardımcılar ----------
@@ -165,7 +179,11 @@ def yonetici():
     kullanici, hata = yetkili_kullaniciyi_getir(YONETICI)
     if hata is not None:
         return hata
-    return render_template("yonetici.html", kullanici=kullanici)
+    try:
+        olaylar = son_olaylari_getir(current_app.config["DATABASE_URL"])
+    except psycopg.Error as db_hatasi:
+        return veritabani_hatasi_sayfasi(db_hatasi)
+    return render_template("yonetici.html", kullanici=kullanici, olaylar=olaylar)
 
 
 @web.get("/analist")
@@ -175,7 +193,16 @@ def analist():
         return hata
     if kullanici["yetki"] == YONETICI:  # yönetici kendi sayfasına
         return redirect(url_for("web.yonetici"))
-    return render_template("analist.html", kullanici=kullanici)
+    if not analist_olaylari_acik_mi():
+        # Özellik kapalı: yeni şemaya (atanan_id, durum) sorgu atılmaz; sayfa eskisi gibi açılır.
+        return render_template("analist.html", kullanici=kullanici, olaylar=None)
+    try:
+        # Analist kimliği YALNIZCA yetkili_kullaniciyi_getir'in veritabanından doğruladığı
+        # kullanıcıdan alınır; URL, form ve query parametrelerine bakılmaz.
+        olaylar = analistin_olaylarini_getir(current_app.config["DATABASE_URL"], kullanici["id"])
+    except psycopg.Error as db_hatasi:
+        return veritabani_hatasi_sayfasi(db_hatasi)
+    return render_template("analist.html", kullanici=kullanici, olaylar=olaylar)
 
 
 @web.after_request

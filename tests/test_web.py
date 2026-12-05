@@ -2,6 +2,7 @@ import base64
 import json
 import logging
 import re
+from datetime import datetime, timezone
 
 import psycopg
 import pytest
@@ -18,10 +19,17 @@ GENEL_HATA = "Kullanıcı adı veya parola hatalı ya da hesap geçici olarak ki
 PAROLALAR = {"yonetici1": "yonetici-parolasi-1", "analist1": "analist-parolasi-1"}
 
 
+@pytest.fixture(autouse=True)
+def ortam_temiz(monkeypatch):
+    """Analist olay listesi bayrağı kabukta açık kalmış olsa bile bu testler kapalı bayrakla çalışır."""
+    monkeypatch.delenv("ANALYST_EVENTS_ENABLED", raising=False)
+
+
 @pytest.fixture
 def kullanicilar(monkeypatch):
-    """Sahte kullanıcı tablosu. Veritabanı katmanı (giris_isle / kullanici_getir) sahteyle değişir;
-    Argon2 ve kilit mantığı test_kullanici.py'de ayrıca sınanır."""
+    """Sahte kullanıcı tablosu ve olay listesi. Veritabanı katmanı (giris_isle / kullanici_getir /
+    son_olaylari_getir) sahteyle değişir; Argon2 ve kilit mantığı test_kullanici.py'de, olay sorgusu
+    test_olay_listesi.py'de ayrıca sınanır."""
     tablo = {
         1: {"id": 1, "kullanici_adi": "yonetici1", "yetki": 1},
         2: {"id": 2, "kullanici_adi": "analist1", "yetki": 0},
@@ -29,6 +37,8 @@ def kullanicilar(monkeypatch):
     durum = type("Durum", (), {})()
     durum.tablo = tablo
     durum.giris_cagrilari = []
+    durum.olaylar = []          # /yonetici'nin göstereceği olaylar
+    durum.olay_cagrilari = []   # son_olaylari_getir'in aldığı veritabanı adresleri
 
     def sahte_giris(database_url, kullanici_adi, parola):
         durum.giris_cagrilari.append((database_url, kullanici_adi, parola))
@@ -37,9 +47,14 @@ def kullanicilar(monkeypatch):
                 return dict(k)
         return None
 
+    def sahte_olaylar(database_url):
+        durum.olay_cagrilari.append(database_url)
+        return list(durum.olaylar)
+
     monkeypatch.setattr("src.api.web.giris_isle", sahte_giris)
     monkeypatch.setattr("src.api.web.kullanici_getir",
                         lambda url, kimlik: dict(tablo[kimlik]) if kimlik in tablo else None)
+    monkeypatch.setattr("src.api.web.son_olaylari_getir", sahte_olaylar)
     return durum
 
 
@@ -354,6 +369,106 @@ def test_cikis_get_ile_yapilamaz(istemci):
     giris_yap(istemci, "yonetici1", PAROLALAR["yonetici1"])
     assert istemci.get("/cikis").status_code == 405
     assert istemci.get("/yonetici").status_code == 200
+
+
+# ---------- yönetici paneli: olay listesi ----------
+
+def ornek_olay(**degisiklik):
+    olay = {"id": 1, "olay_turu": "ssh_brute_force", "kaynak_ip": "203.0.113.5", "hedef_ip": None,
+            "cihaz_adi": "demo-fw-01", "tekrar_sayisi": 3,
+            "son_gorulme": datetime(2026, 11, 24, 10, 58, 18, tzinfo=timezone.utc)}
+    olay.update(degisiklik)
+    return olay
+
+
+def tablo_satirlari(govde):
+    """Olay tablosunun gövde satırlarını [[hücre, ...], ...] olarak döndürür."""
+    tbody = re.search(r"<tbody>(.*?)</tbody>", govde, re.S).group(1)
+    return [[hucre.strip() for hucre in re.findall(r"<td>(.*?)</td>", satir, re.S)]
+            for satir in re.findall(r"<tr>(.*?)</tr>", tbody, re.S)]
+
+
+def yonetici_olarak_ac(istemci):
+    giris_yap(istemci, "yonetici1", PAROLALAR["yonetici1"])
+    return istemci.get("/yonetici")
+
+
+def test_yonetici_olaylari_tabloda_gorur(istemci, kullanicilar):
+    kullanicilar.olaylar = [
+        ornek_olay(id=2, olay_turu="port_scan", kaynak_ip="198.51.100.7", hedef_ip="10.0.0.2",
+                   cihaz_adi="demo-fw-02", tekrar_sayisi=1),
+        ornek_olay(id=1),
+    ]
+    yanit = yonetici_olarak_ac(istemci)
+    govde = yanit.get_data(as_text=True)
+    assert yanit.status_code == 200
+    for baslik in ("Olay türü", "Kaynak IP", "Hedef IP", "Cihaz", "Son görülme", "Tekrar sayısı"):
+        assert baslik in govde
+    # Sıra veritabanından geldiği gibi korunur; hedef IP'si olmayan (SSH) olay "-" ile gösterilir;
+    # zaman UTC+03:00 olarak yazılır (10:58:18 UTC = 13:58:18).
+    assert tablo_satirlari(govde) == [
+        ["port_scan", "198.51.100.7", "10.0.0.2", "demo-fw-02", "2026-11-24 13:58:18", "1"],
+        ["ssh_brute_force", "203.0.113.5", "-", "demo-fw-01", "2026-11-24 13:58:18", "3"],
+    ]
+    assert kullanicilar.olay_cagrilari == [DB_ADRESI]
+
+
+def test_olay_yoksa_bos_liste_mesaji_gosterilir(istemci):
+    yanit = yonetici_olarak_ac(istemci)
+    govde = yanit.get_data(as_text=True)
+    assert yanit.status_code == 200
+    assert "Henüz kayıtlı güvenlik olayı yok." in govde
+    assert "<table" not in govde
+
+
+def test_yonetici_sayfasinda_eski_gelistirme_notu_yok(istemci):
+    govde = yonetici_olarak_ac(istemci).get_data(as_text=True)
+    assert "Yönetim ve olay takip özellikleri" not in govde
+    assert "Son Güvenlik Olayları" in govde
+
+
+def test_olay_listesi_sayfada_kacislanir(istemci, kullanicilar):
+    kullanicilar.olaylar = [ornek_olay(cihaz_adi="<script>alert(1)</script>")]
+    govde = yonetici_olarak_ac(istemci).get_data(as_text=True)
+    assert "<script>alert(1)</script>" not in govde
+    assert "&lt;script&gt;alert(1)&lt;/script&gt;" in govde
+
+
+@pytest.mark.parametrize("hata_sinifi", [psycopg.OperationalError, psycopg.errors.DataError])
+def test_olay_listesinde_veritabani_hatasi_503_sir_yok(istemci, monkeypatch, caplog, hata_sinifi):
+    giris_yap(istemci, "yonetici1", PAROLALAR["yonetici1"])
+
+    def patlat(*a, **k):
+        raise hata_sinifi(SIR)
+
+    monkeypatch.setattr("src.api.web.son_olaylari_getir", patlat)
+    with caplog.at_level(logging.DEBUG):
+        yanit = istemci.get("/yonetici")
+    govde = yanit.get_data(as_text=True)
+    assert yanit.status_code == 503 and "Hizmet kullanılamıyor" in govde
+    for metin in (govde, caplog.text):
+        assert "cok-gizli-sifre" not in metin and DB_ADRESI not in metin
+    assert hata_sinifi.__name__ in caplog.text
+
+
+@pytest.mark.parametrize("giris_adi", [None, "analist1"])
+def test_yetkisiz_istekte_olay_sorgusu_calismaz_ve_veri_gonderilmez(istemci, kullanicilar, giris_adi):
+    kullanicilar.olaylar = [ornek_olay()]
+    if giris_adi:
+        giris_yap(istemci, giris_adi, PAROLALAR[giris_adi])
+    yanit = istemci.get("/yonetici")
+    assert yanit.status_code == 302
+    assert kullanicilar.olay_cagrilari == []
+    assert "demo-fw-01" not in yanit.get_data(as_text=True)
+
+
+def test_analist_sayfasi_olay_listesi_gostermez(istemci, kullanicilar):
+    kullanicilar.olaylar = [ornek_olay()]
+    giris_yap(istemci, "analist1", PAROLALAR["analist1"])
+    govde = istemci.get("/analist").get_data(as_text=True)
+    assert "Analist Paneli" in govde
+    assert "demo-fw-01" not in govde and "Son Güvenlik Olayları" not in govde
+    assert kullanicilar.olay_cagrilari == []
 
 
 # ---------- veritabanı hataları ----------

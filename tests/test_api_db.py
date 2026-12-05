@@ -1,3 +1,5 @@
+from datetime import datetime, timezone
+
 import hashlib
 import os
 import random
@@ -139,22 +141,41 @@ def test_ayni_olay_tekrar_gelirse_satir_acilmaz_sayac_artar():
 @veritabani_gerekli
 def test_ilk_gorulme_en_erken_son_gorulme_en_gec_korunur():
     ip = rastgele_ip()
-    olay_id, _ = olay_isle(TEST_URL, olay("2026-11-24T12:00:00Z", kaynak_ip=ip))
-    # Daha geç bir tekrar: son_gorulme ilerler, ilk_gorulme aynı kalır.
-    olay_isle(TEST_URL, olay("2026-11-24T12:30:00Z", kaynak_ip=ip))
-    s = satir_oku(olay_id)
-    assert s[6].isoformat().startswith("2026-11-24T12:00:00")
-    assert s[7].isoformat().startswith("2026-11-24T12:30:00")
-    # Gecikmiş (daha eski) bir bildirim: ilk_gorulme geriye gider, son_gorulme düşmez.
-    olay_isle(TEST_URL, olay("2026-11-24T11:00:00Z", ilk_gorulme="2026-11-24T10:00:00Z",
-                             kaynak_ip=ip))
-    s = satir_oku(olay_id)
-    assert s[5] == 3
-    assert s[6].isoformat().startswith("2026-11-24T10:00:00")
-    assert s[7].isoformat().startswith("2026-11-24T12:30:00")
-    # olay_zamani (satırı oluşturan ilk alarm) değişmez.
-    assert s[8].isoformat().startswith("2026-11-24T12:00:00")
 
+    olay_id, _ = olay_isle(
+        TEST_URL,
+        olay("2026-11-24T12:00:00Z", kaynak_ip=ip)
+    )
+
+    # Daha geç gelen olay son görülme zamanını günceller.
+    olay_isle(
+        TEST_URL,
+        olay("2026-11-24T12:30:00Z", kaynak_ip=ip)
+    )
+
+    s = satir_oku(olay_id)
+
+    assert s[6] == datetime(2026, 11, 24, 12, 0, tzinfo=timezone.utc)
+    assert s[7] == datetime(2026, 11, 24, 12, 30, tzinfo=timezone.utc)
+
+    # Daha eski bir olay ilk görülme zamanını geriye çeker.
+    olay_isle(
+        TEST_URL,
+        olay(
+            "2026-11-24T11:00:00Z",
+            ilk_gorulme="2026-11-24T10:00:00Z",
+            kaynak_ip=ip
+        )
+    )
+
+    s = satir_oku(olay_id)
+
+    assert s[5] == 3
+    assert s[6] == datetime(2026, 11, 24, 10, 0, tzinfo=timezone.utc)
+    assert s[7] == datetime(2026, 11, 24, 12, 30, tzinfo=timezone.utc)
+
+    # İlk alarmın zamanı değişmemeli.
+    assert s[8] == datetime(2026, 11, 24, 12, 0, tzinfo=timezone.utc)
 
 @veritabani_gerekli
 def test_ayni_utc_gunu_farkli_saat_dilimiyle_ayni_satir():

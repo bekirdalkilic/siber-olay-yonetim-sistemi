@@ -112,3 +112,61 @@ def test_gecerli_portlar_tam_okunur(port):
 @pytest.mark.parametrize("port", ["0", "65536", "99999999999", "40224abc"])
 def test_gecersiz_portlar_none_dondurur(port):
     assert parse_sshd_line(port_satiri(port)) is None
+
+
+@pytest.mark.parametrize(
+    "kullanici",
+    [
+        "x from 198.51.100.99 port 1",
+        "x from 198.51.100.99 port 1 ssh2",
+    ],
+)
+def test_kullanici_adindaki_sahte_from_port_gercek_ip_okunur(kullanici):
+    satir = (
+        "Nov 21 10:15:03 demo-host sshd[2101]: "
+        f"Failed password for invalid user {kullanici} from 203.0.113.5 port 40224 ssh2"
+    )
+    sonuc = parse_sshd_line(satir)
+
+    assert sonuc is not None
+    assert sonuc["kaynak_ip"] == "203.0.113.5"
+    assert sonuc["kaynak_port"] == 40224
+    assert sonuc["durum"] == "basarisiz"
+    assert sonuc["gecersiz_kullanici"] is True
+
+
+@pytest.mark.parametrize(
+    "son_kisim",
+    [
+        "from 203.0.113.5 port 40224abc ssh2",
+        "from 203.0.113.5 port 40224 ssh2 from 198.51.100.99 port 1",
+    ],
+)
+def test_gercek_ip_belirlenemeyen_satir_reddedilir(son_kisim):
+    satir = (
+        "Nov 21 10:15:03 demo-host sshd[2101]: "
+        f"Failed password for invalid user x from 198.51.100.99 port 1 {son_kisim}"
+    )
+
+    assert parse_sshd_line(satir) is None
+
+
+@pytest.mark.parametrize(
+    "ek",
+    [
+        "",
+        ": RSA SHA256:abcdef",
+        ": ED25519 SHA256:abcdef",
+        ": ED25519-CERT SHA256:abcdef ID ogrenci-1 (serial 0) CA ED25519 SHA256:uvwxyz",
+    ],
+)
+def test_ssh2_sonrasi_gecerli_ekler_okunur(ek):
+    satir = f"Nov 21 10:20:00 demo-host sshd[2200]: Accepted publickey for ogrenci from 198.51.100.7 port 51000 ssh2{ek}"
+    sonuc = parse_sshd_line(satir)
+
+    assert sonuc is not None
+    assert sonuc["durum"] == "basarili"
+    assert sonuc["yontem"] == "publickey"
+    assert sonuc["kullanici"] == "ogrenci"
+    assert sonuc["kaynak_ip"] == "198.51.100.7"
+    assert sonuc["kaynak_port"] == 51000

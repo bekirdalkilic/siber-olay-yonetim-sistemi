@@ -1,7 +1,13 @@
 import hashlib
+import logging
+import os
 from datetime import timezone
 
 import psycopg
+
+from src.api.atama import olay_ata
+
+logger = logging.getLogger(__name__)
 
 # Her iki sorguda da değerler %s ile AYRI gönderilir (parametreli sorgu):
 # psycopg değeri SQL metnine yapıştırmaz, bu yüzden SQL injection olmaz.
@@ -26,6 +32,36 @@ ON CONFLICT (fingerprint) DO UPDATE SET
     ilk_gorulme   = LEAST(olaylar.ilk_gorulme, EXCLUDED.ilk_gorulme),
     son_gorulme   = GREATEST(olaylar.son_gorulme, EXCLUDED.son_gorulme)
 RETURNING id, tekrar_sayisi
+"""
+
+# Yönetici panelindeki olay listesi (sadece okur).
+#  - JOIN: her olay satırını cihaz_id üzerinden cihazlar tablosundaki cihaz adıyla birleştirir.
+#  - host(): IP'yi maskesiz metin yapar ("203.0.113.5"); hedef_ip NULL ise NULL kalır.
+#  - ORDER BY: en son görülen olay en üstte; son_gorulme eşitse daha büyük id (daha yeni kayıt) önce.
+#  - LIMIT %s: en fazla bu kadar satır (parametre olarak gönderilir).
+OLAY_LISTE_SORGUSU = """
+SELECT o.id, o.olay_turu, host(o.kaynak_ip), host(o.hedef_ip),
+       c.cihaz_adi, o.son_gorulme, o.tekrar_sayisi
+FROM olaylar AS o
+JOIN cihazlar AS c ON c.id = o.cihaz_id
+ORDER BY o.son_gorulme DESC, o.id DESC
+LIMIT %s
+"""
+OLAY_LISTE_LIMITI = 50
+
+# Analist panelindeki "Bana Atanan Olaylar" listesi (sadece okur).
+# Yönetici listesiyle aynı sıralama ve limit; fark: WHERE o.atanan_id = %s.
+# Filtre SQL'de yapılır: başka analistin olayları Python'a hiç gelmez. Analist kimliği
+# (ilk %s) web.py'de oturumdan çıkıp VERİTABANINDA doğrulanmış kullanıcının id'sidir.
+# olaylar.atanan_id ve olaylar.durum sütunları 002_olay_atama.sql ile eklenir.
+ANALIST_OLAY_SORGUSU = """
+SELECT o.id, o.olay_turu, host(o.kaynak_ip), host(o.hedef_ip),
+       c.cihaz_adi, o.durum, o.tekrar_sayisi, o.son_gorulme
+FROM olaylar AS o
+JOIN cihazlar AS c ON c.id = o.cihaz_id
+WHERE o.atanan_id = %s
+ORDER BY o.son_gorulme DESC, o.id DESC
+LIMIT %s
 """
 
 
@@ -85,6 +121,40 @@ def olay_kaydet(cur, cihaz_id, olay):
     return cur.fetchone()
 
 
+def otomatik_atama_acik_mi():
+    """AUTO_ASSIGN_ENABLED ortam değişkeni AÇIKCA etkinleştirilmiş mi? Varsayılan: kapalı.
+
+    "1", "true", "yes" ya da "on" (büyük/küçük harf fark etmez) açar. Değişken yoksa, boşsa
+    ya da başka bir değerse (örn. "false", "evet") özellik kapalı kalır. Her çağrıda okunur.
+    """
+    return os.environ.get("AUTO_ASSIGN_ENABLED", "").strip().lower() in ("1", "true", "yes", "on")
+
+
+def olayi_otomatik_ata(database_url, olay_id):
+    """Kayıtlı yeni olayı olay_ata ile analiste atar; atanan analist id'si ya da None döner.
+
+    Atama sırasında NE HATA ÇIKARSA ÇIKSIN (bağlantı, kilitlenme, beklenmeyen hata) hata
+    yukarı fırlatılmaz: olay zaten kayıtlıdır ve API'nin başarılı yanıtı bozulmamalıdır.
+    Olay "beklemede" kalır. Loga yalnızca olay id'si, hata sınıfı adı ve SQLSTATE yazılır;
+    hata metni yazılmaz, çünkü içinde bağlantı bilgisi olabilir.
+    """
+    try:
+        analist_id = olay_ata(database_url, olay_id)
+    except Exception as hata:
+        logger.error(
+            "Otomatik atama başarısız, olay beklemede kaldı (olay_id: %s, hata: %s, sqlstate: %s)",
+            olay_id,
+            type(hata).__name__,
+            getattr(hata, "sqlstate", None),
+        )
+        return None
+    if analist_id is None:
+        logger.info("Olay beklemede kaldı: uygun analist yok (olay_id: %s)", olay_id)
+    else:
+        logger.info("Olay atandı (olay_id: %s, analist_id: %s)", olay_id, analist_id)
+    return analist_id
+
+
 def olay_isle(database_url, olay):
     """Cihazı bulup olayı kaydeder. (olay_id, tekrar_sayisi) döner; cihaz yoksa None.
 
@@ -92,13 +162,90 @@ def olay_isle(database_url, olay):
         libpq'nun ~/.pgpass dosyasından okunabilir. Hiçbir yere yazdırılmaz.
     olay: olay_dogrula'nın temiz sözlüğü.
 
-    Transaction: "with psycopg.connect(...)" bloğu hatasız biterse COMMIT eder,
+    1. işlem (olay kaydı): "with psycopg.connect(...)" bloğu hatasız biterse COMMIT eder,
     içeride hata çıkarsa ROLLBACK eder (yarım kayıt kalmaz) ve bağlantıyı kapatır.
-    Bağlantı/veritabanı hataları psycopg.Error olarak yukarı (app.py'ye) fırlar.
+    Kayıt hataları psycopg.Error olarak yukarı (app.py'ye) fırlar.
+
+    2. işlem (otomatik atama): kayıt COMMIT EDİLDİKTEN SONRA, AYRI bağlantı ve işlemle yapılır.
+    Yalnızca AUTO_ASSIGN_ENABLED açıksa ve olay YENİ eklendiyse (tekrar_sayisi == 1) çalışır;
+    tekrar eden olay yeniden atanmaz. Atama hatası olayı etkilemez (olayi_otomatik_ata).
+    Dönüş değeri atamadan bağımsızdır.
     """
     with psycopg.connect(database_url, connect_timeout=5) as conn:
         with conn.cursor() as cur:
             cihaz_id = cihaz_id_bul(cur, olay["cihaz_adi"])
             if cihaz_id is None:
                 return None
-            return olay_kaydet(cur, cihaz_id, olay)
+            sonuc = olay_kaydet(cur, cihaz_id, olay)
+    # with bloğu bitti: olay kaydı COMMIT edildi ve bağlantı kapandı. Buradan sonraki hiçbir
+    # hata kaydı geri alamaz.
+    olay_id, tekrar_sayisi = sonuc
+    if tekrar_sayisi == 1 and otomatik_atama_acik_mi():
+        olayi_otomatik_ata(database_url, olay_id)
+    return sonuc
+
+
+def son_olaylari_getir(database_url, limit=OLAY_LISTE_LIMITI):
+    """En son görülen olayları (cihaz adıyla birlikte) yeniden eskiye doğru döndürür.
+
+    database_url: bağlantı adresi (olay_isle ile aynı). limit: en fazla kaç olay (varsayılan 50).
+    Döndürür: sözlük listesi; olay yoksa boş liste. Her sözlükte id, olay_turu, kaynak_ip,
+        hedef_ip (SSH'ta None), cihaz_adi, son_gorulme (saat dilimli datetime), tekrar_sayisi vardır.
+    Veritabanı hataları psycopg.Error olarak yukarı (web.py'ye) fırlar.
+    """
+    with psycopg.connect(database_url, connect_timeout=5) as conn:
+        satirlar = conn.execute(OLAY_LISTE_SORGUSU, (limit,)).fetchall()
+    return [
+        {
+            "id": id_,
+            "olay_turu": olay_turu,
+            "kaynak_ip": kaynak_ip,
+            "hedef_ip": hedef_ip,
+            "cihaz_adi": cihaz_adi,
+            "son_gorulme": son_gorulme,
+            "tekrar_sayisi": tekrar_sayisi,
+        }
+        for id_, olay_turu, kaynak_ip, hedef_ip, cihaz_adi, son_gorulme, tekrar_sayisi in satirlar
+    ]
+
+
+def analist_olaylari_acik_mi():
+    """ANALYST_EVENTS_ENABLED ortam değişkeni AÇIKCA etkinleştirilmiş mi? Varsayılan: kapalı.
+
+    "1", "true", "yes" ya da "on" (büyük/küçük harf fark etmez) açar. Değişken yoksa, boşsa ya da
+    başka bir değerse (örn. "false", "evet") kapalı kalır. Her çağrıda okunur.
+    Kapalıyken /analist yeni şemaya (002_olay_atama.sql) hiç sorgu atmaz; bayrak, 002 henüz
+    uygulanmamış bir veritabanında yanlışlıkla açılmasın diye vardır. AUTO_ASSIGN_ENABLED'dan bağımsızdır.
+    """
+    return os.environ.get("ANALYST_EVENTS_ENABLED", "").strip().lower() in ("1", "true", "yes", "on")
+
+
+def analistin_olaylarini_getir(database_url, analist_id, limit=OLAY_LISTE_LIMITI):
+    """Yalnızca bu analiste atanmış olayları (cihaz adıyla) yeniden eskiye doğru döndürür.
+
+    database_url: bağlantı adresi (olay_isle ile aynı).
+    analist_id: analistin kullanıcı id'si (int). web.py'de oturumdan ve veritabanından doğrulanmış
+        kullanıcıdan gelir; URL, form ya da query parametresinden ASLA alınmaz.
+    limit: en fazla kaç olay (varsayılan 50).
+    Döndürür: sözlük listesi; atanmış olay yoksa boş liste. Her sözlükte id, olay_turu, kaynak_ip,
+        hedef_ip (SSH'ta None), cihaz_adi, durum, tekrar_sayisi, son_gorulme (saat dilimli datetime) vardır.
+    analist_id tam sayı değilse ValueError yükselir ve veritabanına bağlanılmaz.
+    Veritabanı hataları psycopg.Error olarak yukarı (web.py'ye) fırlar.
+    """
+    if not isinstance(analist_id, int) or isinstance(analist_id, bool):
+        raise ValueError("analist_id tam sayı olmalı")
+    with psycopg.connect(database_url, connect_timeout=5) as conn:
+        satirlar = conn.execute(ANALIST_OLAY_SORGUSU, (analist_id, limit)).fetchall()
+    return [
+        {
+            "id": id_,
+            "olay_turu": olay_turu,
+            "kaynak_ip": kaynak_ip,
+            "hedef_ip": hedef_ip,
+            "cihaz_adi": cihaz_adi,
+            "durum": durum,
+            "tekrar_sayisi": tekrar_sayisi,
+            "son_gorulme": son_gorulme,
+        }
+        for id_, olay_turu, kaynak_ip, hedef_ip, cihaz_adi, durum, tekrar_sayisi, son_gorulme in satirlar
+    ]
