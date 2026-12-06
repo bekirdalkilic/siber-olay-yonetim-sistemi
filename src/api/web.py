@@ -4,8 +4,11 @@ Akış: /giris -> CSRF kontrolü -> giris_isle -> oturum -> /yonetici (yetki=1) 
 /yonetici sayfası veritabanındaki son olayları tablo olarak listeler.
 /analist sayfası (ANALYST_EVENTS_ENABLED açıksa) yalnızca giriş yapan analiste atanmış olayları listeler.
 /analist/olay/<id> sayfası (aynı bayrak) analistin KENDİ olayının detayını ve geçmişini gösterir (sadece okuma).
-POST /analist/olay/<id>/incelemeye-basla (aynı bayrak) atanmış olayı "inceleniyor" durumuna geçirir; iş mantığı
-src/api/inceleme.py'dedir, burada yalnızca yetki, CSRF, yönlendirme ve hata kodu çevirisi yapılır.
+POST /analist/olay/<id>/incelemeye-basla (aynı bayrak) atanmış olayı "inceleniyor" durumuna geçirir.
+POST /analist/olay/<id>/not-ekle (aynı bayrak) "inceleniyor" durumundaki olaya not ekler (durum değişmez).
+POST /analist/olay/<id>/kapat (aynı bayrak) "inceleniyor" durumundaki olayı zorunlu kapanış gerekçesiyle kapatır.
+Olay işlemlerinin iş mantığı (durum kuralları, not doğrulaması, SQL) src/api/inceleme.py'dedir; burada yalnızca
+yetki, CSRF, yönlendirme ve hata kodu çevirisi yapılır.
 """
 import hmac
 import secrets
@@ -21,7 +24,7 @@ from src.api.db import (
     analistin_olaylarini_getir,
     son_olaylari_getir,
 )
-from src.api.inceleme import OlayIslemHatasi, incelemeye_basla
+from src.api.inceleme import ACIKLAMA_AZAMI, OlayIslemHatasi, incelemeye_basla, not_ekle, olayi_kapat
 from src.api.kullanici import giris_isle, kullanici_getir
 
 web = Blueprint("web", __name__)
@@ -227,7 +230,7 @@ def olay_bulunamadi_sayfasi():
 
 @web.get("/analist/olay/<int:olay_id>")
 def analist_olay_detayi(olay_id):
-    """Analistin kendi olayının detayı ve geçmişi (SADECE OKUMA).
+    """Analistin kendi olayının detayı ve geçmişi (bu GET rotası yalnızca okur; işlemler ayrı POST rotalarındadır).
 
     Sıra: bayrak -> oturum/rol (veritabanından) -> olay sorgusu (atanan_id ile). Olay numarası URL'den gelir
     ama tek başına yetki sağlamaz; analist kimliği yalnızca doğrulanmış kullanıcıdan alınır.
@@ -254,6 +257,7 @@ def analist_olay_detayi(olay_id):
         hareketler=detay["hareketler"],
         hareketler_kisaltildi=detay["hareketler_kisaltildi"],
         gecmis_limiti=OLAY_GECMISI_LIMITI,
+        not_azami=ACIKLAMA_AZAMI,
     )
 
 
@@ -274,29 +278,40 @@ def olay_islem_hatasi_sayfasi(hata, olay_id):
     raise hata
 
 
-@web.post("/analist/olay/<int:olay_id>/incelemeye-basla")
-def analist_incelemeye_basla(olay_id):
-    """"İncelemeye Başla": analistin KENDİ 'atandi' olayını 'inceleniyor' durumuna geçirir (yalnızca POST).
+def olay_islemi_on_kontrol(olay_id):
+    """Olay işlemi (POST) rotalarının ORTAK ön kontrolü: (kullanici, None) ya da (None, hazır yanıt) döndürür.
 
-    Sıra: bayrak -> oturum/rol (veritabanından) -> CSRF -> inceleme.incelemeye_basla -> 303 ile detay sayfası.
-    Analist kimliği YALNIZCA doğrulanmış oturum kullanıcısından alınır; formdan yalnızca csrf_token okunur
-    (başka hiçbir alan işleme katılmaz). Durum/yetki/sahiplik kontrolleri ve tek-transaction yazma inceleme.py'dedir.
+    Sıra: bayrak -> oturum/rol (veritabanından) -> yönetici engeli -> CSRF. Hazır yanıt gelirse rota onu olduğu gibi
+    döndürür; hiçbir olay işlemi yapılmaz. Analist kimliği YALNIZCA buradan dönen doğrulanmış kullanıcıdan alınır.
     """
     if not analist_olaylari_acik_mi():
         # Özellik kapalı: yeni şemaya sorgu atılmaz, oturuma bile bakılmaz; rota yokmuş gibi 404.
-        return olay_bulunamadi_sayfasi()
+        return None, olay_bulunamadi_sayfasi()
     kullanici, hata = yetkili_kullaniciyi_getir(ANALIST)
     if hata is not None:
-        return hata
+        return None, hata
     if kullanici["yetki"] == YONETICI:  # yönetici kendi sayfasına; işlem yapılmaz
-        return redirect(url_for("web.yonetici"))
+        return None, redirect(url_for("web.yonetici"))
     if not csrf_gecerli_mi():
-        return hata_sayfasi(
+        return None, hata_sayfasi(
             "Güvenlik doğrulaması başarısız",
             "İşlem yapılamadı. Olay sayfasını yenileyip tekrar deneyin.",
             url_for("web.analist_olay_detayi", olay_id=olay_id),
             403,
         )
+    return kullanici, None
+
+
+@web.post("/analist/olay/<int:olay_id>/incelemeye-basla")
+def analist_incelemeye_basla(olay_id):
+    """"İncelemeye Başla": analistin KENDİ 'atandi' olayını 'inceleniyor' durumuna geçirir (yalnızca POST).
+
+    Ön kontroller olay_islemi_on_kontrol'dedir. Formdan yalnızca csrf_token okunur (başka hiçbir alan işleme
+    katılmaz). Durum/yetki/sahiplik kontrolleri ve tek-transaction yazma inceleme.py'dedir.
+    """
+    kullanici, hazir_yanit = olay_islemi_on_kontrol(olay_id)
+    if hazir_yanit is not None:
+        return hazir_yanit
     try:
         incelemeye_basla(current_app.config["DATABASE_URL"], olay_id, kullanici["id"])
     except OlayIslemHatasi as islem_hatasi:
@@ -304,6 +319,47 @@ def analist_incelemeye_basla(olay_id):
     except psycopg.Error as db_hatasi:
         return veritabani_hatasi_sayfasi(db_hatasi)
     # 303 See Other: tarayıcı sonucu GET ile ister; sayfa yenilenince form yeniden gönderilmez.
+    return redirect(url_for("web.analist_olay_detayi", olay_id=olay_id), code=303)
+
+
+@web.post("/analist/olay/<int:olay_id>/not-ekle")
+def analist_not_ekle(olay_id):
+    """"Not Ekle": analistin KENDİ 'inceleniyor' olayına not ekler; olayın durumu değişmez (yalnızca POST).
+
+    Ön kontroller olay_islemi_on_kontrol'dedir. Formdan yalnızca csrf_token ve "aciklama" (not metni) okunur.
+    Notu doğrulama (boş olamaz, en fazla 2000 karakter, geçersiz karakter) ve kırpma inceleme.not_ekle'nin işidir;
+    burada metne dokunulmaz, ham değer olduğu gibi iletilir. Not metni hiçbir sayfaya ya da loga yazılmaz.
+    """
+    kullanici, hazir_yanit = olay_islemi_on_kontrol(olay_id)
+    if hazir_yanit is not None:
+        return hazir_yanit
+    try:
+        not_ekle(current_app.config["DATABASE_URL"], olay_id, kullanici["id"], request.form.get("aciklama"))
+    except OlayIslemHatasi as islem_hatasi:
+        return olay_islem_hatasi_sayfasi(islem_hatasi, olay_id)
+    except psycopg.Error as db_hatasi:
+        return veritabani_hatasi_sayfasi(db_hatasi)
+    return redirect(url_for("web.analist_olay_detayi", olay_id=olay_id), code=303)
+
+
+@web.post("/analist/olay/<int:olay_id>/kapat")
+def analist_olay_kapat(olay_id):
+    """Olayı Kapat: analistin KENDİ 'inceleniyor' olayını zorunlu gerekçeyle 'kapatildi' durumuna geçirir (yalnızca POST).
+
+    Ön kontroller olay_islemi_on_kontrol'dedir. Formdan yalnızca csrf_token ve "aciklama" (kapanış gerekçesi) okunur.
+    Gerekçeyi doğrulama (zorunlu, en fazla 2000 karakter, geçersiz karakter), kırpma ve durum geçişi inceleme.olayi_kapat'ın
+    işidir: durum UPDATE'i ile geçmiş INSERT'i orada TEK transaction'da yapılır. Burada gerekçeye dokunulmaz, ham değer
+    olduğu gibi iletilir; gerekçe hiçbir sayfaya ya da loga yazılmaz. Kapanan olay bir daha değiştirilemez (409).
+    """
+    kullanici, hazir_yanit = olay_islemi_on_kontrol(olay_id)
+    if hazir_yanit is not None:
+        return hazir_yanit
+    try:
+        olayi_kapat(current_app.config["DATABASE_URL"], olay_id, kullanici["id"], request.form.get("aciklama"))
+    except OlayIslemHatasi as islem_hatasi:
+        return olay_islem_hatasi_sayfasi(islem_hatasi, olay_id)
+    except psycopg.Error as db_hatasi:
+        return veritabani_hatasi_sayfasi(db_hatasi)
     return redirect(url_for("web.analist_olay_detayi", olay_id=olay_id), code=303)
 
 

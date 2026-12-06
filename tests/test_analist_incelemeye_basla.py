@@ -210,8 +210,9 @@ def test_formdaki_csrf_degeri_oturumdaki_tokendir(istemci, sistem, bayrak_acik):
     assert len(tokenler) == 1                                  # çıkış formuyla aynı oturum token'ı
 
 
-@pytest.mark.parametrize("durum", ["inceleniyor", "kapatildi", "beklemede", "yeni_durum"])
+@pytest.mark.parametrize("durum", ["kapatildi", "beklemede", "yeni_durum"])
 def test_atandi_disindaki_durumlarda_buton_ve_form_yok(istemci, sistem, bayrak_acik, durum):
+    # ('inceleniyor' burada yok: o durumda Not Ekle formu var; İncelemeye Başla formunun yokluğu aşağıda ayrıca sınanır.)
     sistem.olaylar = [ornek_olay(durum=durum)]
     giris_yap(istemci, "analist1")
     govde = istemci.get("/analist/olay/5").get_data(as_text=True)
@@ -227,24 +228,27 @@ def test_buton_adresi_olay_numarasindan_uretilir(istemci, sistem, bayrak_acik):
         "/analist/olay/123456/incelemeye-basla"
 
 
-def test_not_ekle_ve_kapat_butonlari_henuz_yok(istemci, sistem, bayrak_acik):
+def test_inceleniyor_sayfasinda_baslat_formu_yok_kapat_yalniz_inceleniyorda(istemci, sistem, bayrak_acik):
     giris_yap(istemci, "analist1")
     for durum in ("atandi", "inceleniyor"):
         sistem.olaylar = [ornek_olay(durum=durum)]
         govde = istemci.get("/analist/olay/5").get_data(as_text=True)
-        assert "<textarea" not in govde and "not-ekle" not in govde
         assert re.findall(r'action="([^"]*)"', govde) == (
-            ["/cikis", "/analist/olay/5/incelemeye-basla"] if durum == "atandi" else ["/cikis"])
-        for metin in ("Not Ekle", "Olayı Kapat", "Kapat<"):
-            assert metin not in govde
+            ["/cikis", "/analist/olay/5/incelemeye-basla"] if durum == "atandi"
+            else ["/cikis", "/analist/olay/5/not-ekle", "/analist/olay/5/kapat"])
+        assert ("incelemeye-basla" in govde) == (durum == "atandi") and (BASLA_YAZISI in govde) == (durum == "atandi")
+        # Olayı Kapat formu yalnızca 'inceleniyor' durumunda vardır (ayrıntısı tests/test_analist_olay_kapat.py'de).
+        assert ("Olayı Kapat" in govde) == (durum == "inceleniyor") and ("/kapat" in govde) == (durum == "inceleniyor")
 
 
 def test_atandi_sayfasinda_aciklama_metni_butonla_celismez(istemci, sistem, bayrak_acik):
-    """Düğme varken sayfa "salt okunur" demez; düğme yokken (inceleniyor) demeye devam eder."""
+    """İşlem formu varken (atandi, inceleniyor) sayfa "salt okunur" demez; form yokken (kapatildi) der."""
     sistem.olaylar = [ornek_olay(durum="atandi")]
     giris_yap(istemci, "analist1")
     assert "salt okunur" not in istemci.get("/analist/olay/5").get_data(as_text=True).lower()
     sistem.olaylar = [ornek_olay(durum="inceleniyor")]
+    assert "salt okunur" not in istemci.get("/analist/olay/5").get_data(as_text=True).lower()
+    sistem.olaylar = [ornek_olay(durum="kapatildi")]
     assert "salt okunur" in istemci.get("/analist/olay/5").get_data(as_text=True).lower()
 
 
@@ -878,11 +882,11 @@ def test_gercek_ayni_anda_iki_istek_yalnizca_biri_basarir(kullanici_uret):
 
 
 @veritabani_gerekli
-def test_gercek_not_ekle_ve_kapat_rotalari_henuz_yok(kullanici_uret):
+def test_gercek_tanimsiz_rotalar_404(kullanici_uret):
     analist = kullanici_uret()
     olay = olay_hazirla(analist, "inceleniyor")
     istemci = oturumlu_istemci(analist)
     token = sayfa_tokeni(istemci, f"/analist/olay/{olay}")
-    for yol in ("not-ekle", "kapat", "notlar", "kapatildi"):
+    for yol in ("notlar", "kapatildi"):
         assert istemci.post(f"/analist/olay/{olay}/{yol}", data={"csrf_token": token, "aciklama": "x"}).status_code == 404
     assert durum_ve_atanan(olay) == ("inceleniyor", analist) and gecmis(olay) == []

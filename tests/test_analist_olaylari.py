@@ -425,12 +425,16 @@ def test_baskasina_atanmis_olay_varken_bile_liste_bos_gorunur(istemci, sistem, b
     assert "Size atanmış olay bulunmuyor." in govde and "baskasinin-cihazi" not in govde
 
 
-# ---------- henüz olmayan işlemler çalışıyor gibi gösterilmez ----------
+# ---------- liste sayfası işlemleri detay sayfasına yönlendirir; kendisi işlem yapmaz ----------
 
-def test_olmayan_islemler_planlanan_olarak_belirtilir_ve_dugme_yok(istemci, sistem, bayrak_acik):
+def test_liste_sayfasi_islemleri_detay_sayfasina_yonlendirir_ve_dugme_yok(istemci, sistem, bayrak_acik):
     sistem.olaylar = [ornek_olay()]
     govde = analist_sayfasi(istemci).get_data(as_text=True)
-    assert "henüz geliştirme aşamasındadır" in govde
+    # Metin gerçek işlevleri anlatır: işlemler vardır ve "Detay" sayfasından yapılır; "yalnızca görüntüleyebilirsiniz" yanlış olurdu.
+    assert "yalnızca görüntüleyebilirsiniz" not in govde and "henüz geliştirme aşamasındadır" not in govde
+    for islem in ("İncelemeyi başlatma", "not ekleme", "kapanış gerekçesiyle kapatma"):
+        assert islem in govde
+    assert "Detay" in govde and "sayfasından yapılır" in govde
     # Sayfada olay işlemi yapan form/düğme yok: yalnızca temel şablondaki "Çıkış yap" formu var.
     assert govde.count("<form") == 1 and 'action="/cikis"' in govde
     assert govde.count("<button") == 1

@@ -2,7 +2,8 @@
 -- Parola veya bağlantı bilgisi BU DOSYADA YOKTUR.
 --
 -- Yeni kurulum sırası: schema.sql -> roles.sql -> migrations/001_kullanicilar.sql -> migrations/002_olay_atama.sql
--- (roles.sql tabloların var olmasını ister; 001 ve 002 ise rolün var olmasını ister.)
+--                      -> migrations/003_olay_hareketleri.sql
+-- (roles.sql tabloların var olmasını ister; 001, 002 ve 003 ise rolün var olmasını ister.)
 -- Çalıştırma (veritabanı yöneticisi hesabıyla, hedef veritabanında):
 --   psql -v ON_ERROR_STOP=1 -d <veritabani> -f database/roles.sql
 -- Parola ayrıca psql içinde verilir:  \password siber_api
@@ -15,6 +16,10 @@
 -- 002_olay_atama.sql uygulanmışsa onun yetkileri (2b) burada da verilir: aşağıdaki REVOKE ALL
 -- olaylar tablosundaki sütun yetkilerini de sildiği için, bu dosya yeniden çalıştırılınca
 -- atama yetkileri kaybolmasın.
+-- 003_olay_hareketleri.sql uygulanmışsa onun yetkileri (2c) de aynı nedenle burada verilir: olay_hareketleri
+-- tablosunda yalnızca SELECT ve dört sütunda INSERT (olay_id, kullanici_id, islem_turu, aciklama); id ve
+-- olusturulma için INSERT, UPDATE, DELETE, TRUNCATE, REFERENCES ve TRIGGER yok. 003 uygulanmamışsa
+-- bu adım atlanır (tablo yoksa hiçbir şey yapılmaz).
 -- Sonda etkili yetkiler (rol üyelikleri ve PUBLIC dahil) kontrol edilir. Fazlalık varsa
 -- UYARI olarak listelenir; bu dosya üyelikleri ve PUBLIC yetkilerini değiştirmez.
 
@@ -83,6 +88,19 @@ BEGIN
 END
 $$;
 
+-- 2c) 003_olay_hareketleri.sql uygulanmışsa onun yetkilerini yeniden ver (uygulanmadıysa atlanır; o zaman
+-- 003 kendi yetkilerini kendisi verir). 003'ün verdiğiyle aynıdır: olay geçmişi yalnızca okunur ve yeni satır
+-- eklenir; id ve olusturulma uygulama tarafından verilemez, geçmiş satırı değiştirilemez ve silinemez.
+DO $$
+BEGIN
+    IF to_regclass('public.olay_hareketleri') IS NOT NULL THEN
+        REVOKE ALL ON public.olay_hareketleri FROM siber_api;
+        GRANT SELECT ON public.olay_hareketleri TO siber_api;
+        GRANT INSERT (olay_id, kullanici_id, islem_turu, aciklama) ON public.olay_hareketleri TO siber_api;
+    END IF;
+END
+$$;
+
 -- 3) Etkili yetki kontrolü. has_*_privilege doğrudan yetkilerin yanında rol üyeliklerinden
 -- ve PUBLIC'ten gelenleri de sayar. Beklenenden fazlası varsa yalnızca uyarı verilir.
 DO $$
@@ -106,10 +124,13 @@ BEGIN
           AND c.relkind IN ('r', 'p')
           AND has_column_privilege('siber_api', c.oid, a.attnum, p.yetki)
           AND NOT (
-                 (c.relname IN ('cihazlar', 'olaylar', 'kullanicilar', 'analist_uzmanliklari') AND p.yetki = 'SELECT')
+                 (c.relname IN ('cihazlar', 'olaylar', 'kullanicilar', 'analist_uzmanliklari', 'olay_hareketleri')
+                  AND p.yetki = 'SELECT')
               OR (c.relname = 'olaylar' AND p.yetki = 'INSERT' AND a.attname IN
                      ('cihaz_id', 'kaynak_ip', 'hedef_ip', 'olay_turu', 'fingerprint',
                       'ilk_gorulme', 'son_gorulme', 'olay_zamani'))
+              OR (c.relname = 'olay_hareketleri' AND p.yetki = 'INSERT' AND a.attname IN
+                     ('olay_id', 'kullanici_id', 'islem_turu', 'aciklama'))
               OR (c.relname = 'olaylar' AND p.yetki = 'UPDATE' AND a.attname IN
                      ('tekrar_sayisi', 'ilk_gorulme', 'son_gorulme', 'atanan_id', 'durum'))
               OR (c.relname = 'kullanicilar' AND p.yetki = 'UPDATE' AND a.attname IN

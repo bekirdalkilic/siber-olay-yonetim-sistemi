@@ -2,7 +2,7 @@
 {% block baslik %}Olay #{{ olay.id }}{% endblock %}
 
 {% block icerik %}
-{# Salt okunur sayfa: form, düğme ve işlem yok. Tüm değerler Jinja'nın otomatik kaçışından geçer; kaçışı kapatan hiçbir filtre kullanılmaz. #}
+{# Sayfa GET ile yalnızca okur; işlem formları duruma göre çıkar (atandi: İncelemeye Başla, inceleniyor: Not Ekle) ve POST rotalarına gider. Tüm değerler Jinja'nın otomatik kaçışından geçer; kaçışı kapatan hiçbir filtre kullanılmaz. #}
 {% set durum_etiketleri = {"beklemede": "Beklemede", "atandi": "Atandı", "inceleniyor": "İnceleniyor", "kapatildi": "Kapatıldı"} %}
 {% set durum_renkleri = {"atandi": "text-bg-primary", "inceleniyor": "text-bg-warning", "kapatildi": "text-bg-success"} %}
 {% set islem_etiketleri = {"incelemeye_baslandi": "İncelemeye başlandı", "not_eklendi": "Not eklendi", "kapatildi": "Olay kapatıldı"} %}
@@ -50,13 +50,45 @@
         </form>
         {% endif %}
 
+        {% if olay.durum == "inceleniyor" %}
+        {# Tek işlem: POST + CSRF. Formda kullanıcı ya da olay kimliği yok; işlemi yapan kullanıcı oturumdan, olay adresten gelir. #}
+        <form method="post" action="{{ url_for('web.analist_not_ekle', olay_id=olay.id) }}" class="mb-3">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+            <div class="mb-2">
+                <label for="not-aciklama" class="form-label fw-semibold">Not</label>
+                <textarea id="not-aciklama" name="aciklama" class="form-control" rows="4" maxlength="{{ not_azami }}" required aria-describedby="not-yardim"></textarea>
+                <div id="not-yardim" class="form-text">En fazla {{ not_azami }} karakter. Notunuz olay geçmişine kaydedilir.</div>
+            </div>
+            <button type="submit" class="btn btn-primary">Not Ekle</button>
+        </form>
+        {% endif %}
+
+        {% if olay.durum == "inceleniyor" %}
+        {# Olayı kapatma: POST + CSRF + zorunlu gerekçe. Formda kullanıcı/olay kimliği yok; kapanış geri alınamaz (olay bir daha değiştirilemez). #}
+        <hr>
+        <form method="post" action="{{ url_for('web.analist_olay_kapat', olay_id=olay.id) }}" class="mb-3">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+            <div class="mb-2">
+                <label for="kapanis-aciklama" class="form-label fw-semibold">Kapanış gerekçesi</label>
+                <textarea id="kapanis-aciklama" name="aciklama" class="form-control" rows="3" maxlength="{{ not_azami }}" required aria-describedby="kapanis-yardim"></textarea>
+                <div id="kapanis-yardim" class="form-text">Zorunludur, en fazla {{ not_azami }} karakter. Olay kapatıldıktan sonra üzerinde yeni işlem yapılamaz.</div>
+            </div>
+            <button type="submit" class="btn btn-danger">Olayı Kapat</button>
+        </form>
+        {% endif %}
+
         <p class="text-body-secondary small mb-0">
             Zamanlar UTC+03:00 saatiyle gösterilir.
             {% if olay.durum == "atandi" %}
             İncelemeye başladığınızda olay "İnceleniyor" durumuna geçer ve işlem geçmişe kaydedilir.
-            Not ekleme ve olayı kapatma işlemleri henüz geliştirme aşamasındadır.
+            Not ekleme ve olayı kapatma, inceleme başladıktan sonra yapılabilir.
+            {% elif olay.durum == "inceleniyor" %}
+            Notlar olay geçmişine eklenir ve olayın durumunu değiştirmez. Olayı kapattığınızda durumu "Kapatıldı" olur
+            ve kapanış gerekçeniz işlem geçmişine kaydedilir.
+            {% elif olay.durum == "kapatildi" %}
+            Bu olay kapatıldı; ekran salt okunurdur. Olay üzerinde yeni işlem yapılamaz.
             {% else %}
-            Bu ekran salt okunurdur; not ekleme ve olayı kapatma işlemleri henüz geliştirme aşamasındadır.
+            Bu ekran salt okunurdur.
             {% endif %}
         </p>
     </div>

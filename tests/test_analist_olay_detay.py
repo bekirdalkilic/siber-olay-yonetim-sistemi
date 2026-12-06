@@ -653,8 +653,11 @@ def test_sayfa_temel_tasarimi_kullanir_ve_geri_baglantisi_var(istemci, sistem, b
     assert 'lang="tr"' in govde
 
 
-def test_sayfa_salt_okunur_islem_formu_ve_dugmesi_yok(istemci, sistem, bayrak_acik):
-    sistem.olaylar = [ornek_detay(hareketler=[hareket()])]
+@pytest.mark.parametrize("durum", ["kapatildi", "beklemede"])
+def test_sayfa_salt_okunur_islem_formu_ve_dugmesi_yok(istemci, sistem, bayrak_acik, durum):
+    # 'atandi' (İncelemeye Başla) ve 'inceleniyor' (Not Ekle) durumlarında işlem formu VARDIR; onlar
+    # tests/test_analist_incelemeye_basla.py ve tests/test_analist_not_ekle.py dosyalarında sınanır.
+    sistem.olaylar = [ornek_detay(hareketler=[hareket()], durum=durum)]
     govde = detay_sayfasi(istemci).get_data(as_text=True)
     assert govde.count("<form") == 1 and 'action="/cikis"' in govde              # yalnızca gezinme çubuğundaki çıkış
     assert govde.count("<button") == 1
