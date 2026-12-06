@@ -64,6 +64,37 @@ ORDER BY o.son_gorulme DESC, o.id DESC
 LIMIT %s
 """
 
+# Analistin tek bir olayının detayı (sadece okur).
+# "WHERE o.id = %s AND o.atanan_id = %s": olay yalnızca bu analiste atanmışsa bulunur. Olay yoksa ya da
+# başkasınınsa sorgu satır döndürmez; ikisi birbirinden ayırt edilemez (varlığı sızmaz).
+# Parametre sırası: (olay_id, analist_id). Parmak izi (fingerprint) ve atanan_id seçilmez.
+# olaylar.atanan_id ve olaylar.durum sütunları 002_olay_atama.sql ile eklenir.
+OLAY_DETAY_SORGUSU = """
+SELECT o.id, o.olay_turu, host(o.kaynak_ip), host(o.hedef_ip), c.cihaz_adi, o.durum,
+       o.tekrar_sayisi, o.ilk_gorulme, o.son_gorulme, o.olay_zamani
+FROM olaylar AS o
+JOIN cihazlar AS c ON c.id = o.cihaz_id
+WHERE o.id = %s AND o.atanan_id = %s
+"""
+
+# Olayın geçmişi (sadece okur), ESKİDEN YENİYE: önce zaman, eşitse id (003'teki indeksle aynı sıra).
+#  - JOIN olaylar: sahiplik BU sorguda da doğrulanır (WHERE o.atanan_id = %s). Olay sorgusundan sonra
+#    olay başkasına geçse bile geçmiş yanlış kişiye gösterilmez.
+#  - JOIN kullanicilar: işlemi yapanın adı; parola_hash gibi diğer sütunlar seçilmez.
+#  - LIMIT %s: sonsuz uzayan geçmiş sayfayı şişirmesin (kullanan fonksiyon sınırdan 1 fazlasını ister).
+# Parametre sırası: (olay_id, analist_id, limit). olay_hareketleri tablosu 003_olay_hareketleri.sql ile gelir.
+OLAY_GECMISI_SORGUSU = """
+SELECT h.id, h.islem_turu, h.aciklama, k.kullanici_adi, h.olusturulma
+FROM olay_hareketleri AS h
+JOIN olaylar AS o ON o.id = h.olay_id
+JOIN kullanicilar AS k ON k.id = h.kullanici_id
+WHERE h.olay_id = %s AND o.atanan_id = %s
+ORDER BY h.olusturulma ASC, h.id ASC
+LIMIT %s
+"""
+OLAY_GECMISI_LIMITI = 500
+EN_BUYUK_ID = 2**63 - 1    # PostgreSQL bigint sınırı: bunun üstü hiçbir kayıt olamaz
+
 
 def parmak_izi_uret(cihaz_id, olay_turu, kaynak_ip, hedef_ip, olay_zamani):
     """Olayın günlük parmak izini (SHA-256, 64 küçük harfli hex) üretir.
@@ -249,3 +280,60 @@ def analistin_olaylarini_getir(database_url, analist_id, limit=OLAY_LISTE_LIMITI
         }
         for id_, olay_turu, kaynak_ip, hedef_ip, cihaz_adi, durum, tekrar_sayisi, son_gorulme in satirlar
     ]
+
+
+def _tam_sayi_mi(deger):
+    return isinstance(deger, int) and not isinstance(deger, bool)
+
+
+def analistin_olay_detayini_getir(database_url, analist_id, olay_id, gecmis_limiti=OLAY_GECMISI_LIMITI):
+    """Analistin KENDİNE atanmış tek bir olayını ve geçmişini döndürür; olay yoksa ya da başkasınınsa None.
+
+    database_url: bağlantı adresi (olay_isle ile aynı).
+    analist_id: analistin kullanıcı id'si (int). web.py'de oturumdan ve veritabanından doğrulanmış
+        kullanıcıdan gelir; URL, form ya da query parametresinden ASLA alınmaz.
+    olay_id: URL'den gelen olay numarası (int). Tek başına yetki sağlamaz: sorgu atanan_id ile de süzer.
+    gecmis_limiti: geçmişten en fazla kaç kayıt gösterilsin (varsayılan 500).
+    Döndürür: None ya da
+        {"olay": {id, olay_turu, kaynak_ip, hedef_ip (SSH'ta None), cihaz_adi, durum, tekrar_sayisi,
+                  ilk_gorulme, son_gorulme, olay_zamani},
+         "hareketler": [{id, islem_turu, aciklama (None olabilir), kullanici_adi, olusturulma}, ...]  eskiden yeniye,
+         "hareketler_kisaltildi": True ise geçmiş sınırdan uzun; en eski kayıtlar gösterilir}.
+    Kimlikler tam sayı değilse ya da gecmis_limiti pozitif tam sayı değilse ValueError (veritabanına bağlanılmaz).
+    Kimlik bigint aralığı dışındaysa (örn. 10**30) böyle bir olay olamaz: bağlanmadan None döner. Aksi halde
+    PostgreSQL "sayı aralık dışı" hatası verir ve sayfa 404 yerine 503 olurdu.
+    Veritabanı hataları psycopg.Error olarak yukarı (web.py'ye) fırlar.
+
+    İki sorgu da TEK bağlantıda, SALT OKUNUR ve REPEATABLE READ işlemde çalışır: bu fonksiyon yazamaz, ve olay ile
+    geçmişi aynı anki tutarlı görüntüden okunur (araya giren bir işlem ikisini birbirinden ayırmaz).
+    """
+    if not _tam_sayi_mi(analist_id) or not _tam_sayi_mi(olay_id):
+        raise ValueError("analist_id ve olay_id tam sayı olmalı")
+    if not _tam_sayi_mi(gecmis_limiti) or gecmis_limiti < 1:
+        raise ValueError("gecmis_limiti pozitif tam sayı olmalı")
+    if not (1 <= analist_id <= EN_BUYUK_ID and 1 <= olay_id <= EN_BUYUK_ID):
+        return None
+    with psycopg.connect(database_url, connect_timeout=5) as conn:
+        conn.read_only = True
+        conn.isolation_level = psycopg.IsolationLevel.REPEATABLE_READ
+        olay = conn.execute(OLAY_DETAY_SORGUSU, (olay_id, analist_id)).fetchone()
+        if olay is None:
+            return None            # yok ya da başkasının: geçmişe hiç bakılmaz
+        # Bir fazlasını iste: fazla satır geldiyse geçmiş sınırdan uzundur.
+        satirlar = conn.execute(OLAY_GECMISI_SORGUSU, (olay_id, analist_id, gecmis_limiti + 1)).fetchall()
+    kisaltildi = len(satirlar) > gecmis_limiti
+    (id_, olay_turu, kaynak_ip, hedef_ip, cihaz_adi, durum, tekrar_sayisi,
+     ilk_gorulme, son_gorulme, olay_zamani) = olay
+    return {
+        "olay": {
+            "id": id_, "olay_turu": olay_turu, "kaynak_ip": kaynak_ip, "hedef_ip": hedef_ip,
+            "cihaz_adi": cihaz_adi, "durum": durum, "tekrar_sayisi": tekrar_sayisi,
+            "ilk_gorulme": ilk_gorulme, "son_gorulme": son_gorulme, "olay_zamani": olay_zamani,
+        },
+        "hareketler": [
+            {"id": h_id, "islem_turu": islem_turu, "aciklama": aciklama,
+             "kullanici_adi": kullanici_adi, "olusturulma": olusturulma}
+            for h_id, islem_turu, aciklama, kullanici_adi, olusturulma in satirlar[:gecmis_limiti]
+        ],
+        "hareketler_kisaltildi": kisaltildi,
+    }

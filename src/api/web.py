@@ -3,6 +3,9 @@
 Akış: /giris -> CSRF kontrolü -> giris_isle -> oturum -> /yonetici (yetki=1) ya da /analist (yetki=0)
 /yonetici sayfası veritabanındaki son olayları tablo olarak listeler.
 /analist sayfası (ANALYST_EVENTS_ENABLED açıksa) yalnızca giriş yapan analiste atanmış olayları listeler.
+/analist/olay/<id> sayfası (aynı bayrak) analistin KENDİ olayının detayını ve geçmişini gösterir (sadece okuma).
+POST /analist/olay/<id>/incelemeye-basla (aynı bayrak) atanmış olayı "inceleniyor" durumuna geçirir; iş mantığı
+src/api/inceleme.py'dedir, burada yalnızca yetki, CSRF, yönlendirme ve hata kodu çevirisi yapılır.
 """
 import hmac
 import secrets
@@ -11,7 +14,14 @@ from datetime import timedelta, timezone
 import psycopg
 from flask import Blueprint, current_app, redirect, render_template, request, session, url_for
 
-from src.api.db import analist_olaylari_acik_mi, analistin_olaylarini_getir, son_olaylari_getir
+from src.api.db import (
+    OLAY_GECMISI_LIMITI,
+    analist_olaylari_acik_mi,
+    analistin_olay_detayini_getir,
+    analistin_olaylarini_getir,
+    son_olaylari_getir,
+)
+from src.api.inceleme import OlayIslemHatasi, incelemeye_basla
 from src.api.kullanici import giris_isle, kullanici_getir
 
 web = Blueprint("web", __name__)
@@ -203,6 +213,98 @@ def analist():
     except psycopg.Error as db_hatasi:
         return veritabani_hatasi_sayfasi(db_hatasi)
     return render_template("analist.html", kullanici=kullanici, olaylar=olaylar)
+
+
+def olay_bulunamadi_sayfasi():
+    """404 sayfası. Olay yok, başkasının, ya da özellik kapalı: HEPSİ aynı gövde (olay numarası yansıtılmaz)."""
+    return hata_sayfasi(
+        "Olay bulunamadı",
+        "İstediğiniz olay bulunamadı.",
+        url_for("web.analist"),
+        404,
+    )
+
+
+@web.get("/analist/olay/<int:olay_id>")
+def analist_olay_detayi(olay_id):
+    """Analistin kendi olayının detayı ve geçmişi (SADECE OKUMA).
+
+    Sıra: bayrak -> oturum/rol (veritabanından) -> olay sorgusu (atanan_id ile). Olay numarası URL'den gelir
+    ama tek başına yetki sağlamaz; analist kimliği yalnızca doğrulanmış kullanıcıdan alınır.
+    """
+    if not analist_olaylari_acik_mi():
+        # Özellik kapalı: yeni şemaya (atanan_id, olay_hareketleri) sorgu atılmaz, oturuma bile bakılmaz;
+        # rota hiç yokmuş gibi 404 döner.
+        return olay_bulunamadi_sayfasi()
+    kullanici, hata = yetkili_kullaniciyi_getir(ANALIST)
+    if hata is not None:
+        return hata
+    if kullanici["yetki"] == YONETICI:  # yönetici kendi sayfasına
+        return redirect(url_for("web.yonetici"))
+    try:
+        detay = analistin_olay_detayini_getir(current_app.config["DATABASE_URL"], kullanici["id"], olay_id)
+    except psycopg.Error as db_hatasi:
+        return veritabani_hatasi_sayfasi(db_hatasi)
+    if detay is None:
+        return olay_bulunamadi_sayfasi()
+    return render_template(
+        "olay_detay.html",
+        kullanici=kullanici,
+        olay=detay["olay"],
+        hareketler=detay["hareketler"],
+        hareketler_kisaltildi=detay["hareketler_kisaltildi"],
+        gecmis_limiti=OLAY_GECMISI_LIMITI,
+    )
+
+
+def olay_islem_hatasi_sayfasi(hata, olay_id):
+    """OlayIslemHatasi'nı HTTP durumuna çevirir: gecersiz_aciklama 422, yetkisiz 403, olay_bulunamadi 404,
+    gecersiz_durum 409. Mesajlar inceleme.py'deki sabit metinlerdir (kullanıcı girdisi ya da SQL içermez).
+    Tanımsız bir kod yeniden fırlatılır (500): yeni bir hata kodu eklenip burada unutulursa sessizce geçmesin.
+    """
+    if hata.kod == "olay_bulunamadi":
+        return olay_bulunamadi_sayfasi()    # GET detay sayfasıyla birebir aynı 404 (başkasının olayı sızmaz)
+    detay_adresi = url_for("web.analist_olay_detayi", olay_id=olay_id)
+    if hata.kod == "gecersiz_aciklama":
+        return hata_sayfasi("Geçersiz açıklama", hata.mesaj, detay_adresi, 422)
+    if hata.kod == "yetkisiz":
+        return hata_sayfasi("Yetkisiz işlem", hata.mesaj, url_for("web.analist"), 403)
+    if hata.kod == "gecersiz_durum":
+        return hata_sayfasi("İşlem yapılamadı", hata.mesaj, detay_adresi, 409)
+    raise hata
+
+
+@web.post("/analist/olay/<int:olay_id>/incelemeye-basla")
+def analist_incelemeye_basla(olay_id):
+    """"İncelemeye Başla": analistin KENDİ 'atandi' olayını 'inceleniyor' durumuna geçirir (yalnızca POST).
+
+    Sıra: bayrak -> oturum/rol (veritabanından) -> CSRF -> inceleme.incelemeye_basla -> 303 ile detay sayfası.
+    Analist kimliği YALNIZCA doğrulanmış oturum kullanıcısından alınır; formdan yalnızca csrf_token okunur
+    (başka hiçbir alan işleme katılmaz). Durum/yetki/sahiplik kontrolleri ve tek-transaction yazma inceleme.py'dedir.
+    """
+    if not analist_olaylari_acik_mi():
+        # Özellik kapalı: yeni şemaya sorgu atılmaz, oturuma bile bakılmaz; rota yokmuş gibi 404.
+        return olay_bulunamadi_sayfasi()
+    kullanici, hata = yetkili_kullaniciyi_getir(ANALIST)
+    if hata is not None:
+        return hata
+    if kullanici["yetki"] == YONETICI:  # yönetici kendi sayfasına; işlem yapılmaz
+        return redirect(url_for("web.yonetici"))
+    if not csrf_gecerli_mi():
+        return hata_sayfasi(
+            "Güvenlik doğrulaması başarısız",
+            "İşlem yapılamadı. Olay sayfasını yenileyip tekrar deneyin.",
+            url_for("web.analist_olay_detayi", olay_id=olay_id),
+            403,
+        )
+    try:
+        incelemeye_basla(current_app.config["DATABASE_URL"], olay_id, kullanici["id"])
+    except OlayIslemHatasi as islem_hatasi:
+        return olay_islem_hatasi_sayfasi(islem_hatasi, olay_id)
+    except psycopg.Error as db_hatasi:
+        return veritabani_hatasi_sayfasi(db_hatasi)
+    # 303 See Other: tarayıcı sonucu GET ile ister; sayfa yenilenince form yeniden gönderilmez.
+    return redirect(url_for("web.analist_olay_detayi", olay_id=olay_id), code=303)
 
 
 @web.after_request

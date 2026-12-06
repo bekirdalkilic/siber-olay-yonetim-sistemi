@@ -49,14 +49,13 @@
         <h2 class="h5">Planlanan İşlemler</h2>
 
         <ul>
-            <li>Olay detaylarını inceleme</li>
             <li>Olayların durumunu güncelleme ve kapatma</li>
         </ul>
 
         <p class="mb-0">
             <small>
                 Bu işlemler henüz geliştirme aşamasındadır.
-                Şu an yalnızca size atanan olayları görüntüleyebilirsiniz.
+                Şu an size atanan olayları ve geçmişlerini yalnızca görüntüleyebilirsiniz.
             </small>
         </p>
     </div>
@@ -84,6 +83,7 @@
                         <th scope="col">Durum</th>
                         <th scope="col">Tekrar sayısı</th>
                         <th scope="col">Son görülme (UTC+03:00)</th>
+                        <th scope="col">Ayrıntı</th>
                     </tr>
                 </thead>
                 <tbody>
@@ -97,6 +97,8 @@
                         <td><span class="badge {{ durum_renkleri.get(olay.durum, 'text-bg-secondary') }}">{{ durum_etiketleri.get(olay.durum, olay.durum) }}</span></td>
                         <td>{{ olay.tekrar_sayisi }}</td>
                         <td>{{ olay.son_gorulme | zaman }}</td>
+                        {# Salt okunur detay sayfasına GET bağlantısı; adres olay numarasından üretilir. #}
+                        <td class="text-end"><a class="btn btn-outline-primary btn-sm" href="{{ url_for('web.analist_olay_detayi', olay_id=olay.id) }}">Detay</a></td>
                     </tr>
                     {% endfor %}
                 </tbody>

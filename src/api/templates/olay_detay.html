@@ -1,0 +1,108 @@
+{% extends "temel.html" %}
+{% block baslik %}Olay #{{ olay.id }}{% endblock %}
+
+{% block icerik %}
+{# Salt okunur sayfa: form, düğme ve işlem yok. Tüm değerler Jinja'nın otomatik kaçışından geçer; kaçışı kapatan hiçbir filtre kullanılmaz. #}
+{% set durum_etiketleri = {"beklemede": "Beklemede", "atandi": "Atandı", "inceleniyor": "İnceleniyor", "kapatildi": "Kapatıldı"} %}
+{% set durum_renkleri = {"atandi": "text-bg-primary", "inceleniyor": "text-bg-warning", "kapatildi": "text-bg-success"} %}
+{% set islem_etiketleri = {"incelemeye_baslandi": "İncelemeye başlandı", "not_eklendi": "Not eklendi", "kapatildi": "Olay kapatıldı"} %}
+
+<p class="mb-3"><a href="{{ url_for('web.analist') }}" class="link-secondary">← Atanan olaylarıma dön</a></p>
+
+<div class="card shadow-sm mb-4">
+    <div class="card-body p-4">
+        <h1 class="h3 mb-3">Olay #{{ olay.id }}</h1>
+
+        <dl class="row mb-3">
+            <dt class="col-sm-4 col-lg-3">Olay türü</dt>
+            <dd class="col-sm-8 col-lg-9">{{ olay.olay_turu }}</dd>
+
+            <dt class="col-sm-4 col-lg-3">Durum</dt>
+            <dd class="col-sm-8 col-lg-9"><span class="badge {{ durum_renkleri.get(olay.durum, 'text-bg-secondary') }}">{{ durum_etiketleri.get(olay.durum, olay.durum) }}</span></dd>
+
+            <dt class="col-sm-4 col-lg-3">Cihaz</dt>
+            <dd class="col-sm-8 col-lg-9">{{ olay.cihaz_adi }}</dd>
+
+            <dt class="col-sm-4 col-lg-3">Kaynak IP</dt>
+            <dd class="col-sm-8 col-lg-9">{{ olay.kaynak_ip }}</dd>
+
+            <dt class="col-sm-4 col-lg-3">Hedef IP</dt>
+            <dd class="col-sm-8 col-lg-9">{{ olay.hedef_ip or "-" }}</dd>
+
+            <dt class="col-sm-4 col-lg-3">Tekrar sayısı</dt>
+            <dd class="col-sm-8 col-lg-9">{{ olay.tekrar_sayisi }}</dd>
+
+            <dt class="col-sm-4 col-lg-3">İlk görülme</dt>
+            <dd class="col-sm-8 col-lg-9">{{ olay.ilk_gorulme | zaman }}</dd>
+
+            <dt class="col-sm-4 col-lg-3">Son görülme</dt>
+            <dd class="col-sm-8 col-lg-9">{{ olay.son_gorulme | zaman }}</dd>
+
+            <dt class="col-sm-4 col-lg-3">İlk alarm zamanı</dt>
+            <dd class="col-sm-8 col-lg-9">{{ olay.olay_zamani | zaman }}</dd>
+        </dl>
+
+        {% if olay.durum == "atandi" %}
+        {# Tek işlem: POST + CSRF. Formda kullanıcı kimliği yok; işlemi yapan kullanıcı oturumdan belirlenir. #}
+        <form method="post" action="{{ url_for('web.analist_incelemeye_basla', olay_id=olay.id) }}" class="mb-3">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+            <button type="submit" class="btn btn-primary">İncelemeye Başla</button>
+        </form>
+        {% endif %}
+
+        <p class="text-body-secondary small mb-0">
+            Zamanlar UTC+03:00 saatiyle gösterilir.
+            {% if olay.durum == "atandi" %}
+            İncelemeye başladığınızda olay "İnceleniyor" durumuna geçer ve işlem geçmişe kaydedilir.
+            Not ekleme ve olayı kapatma işlemleri henüz geliştirme aşamasındadır.
+            {% else %}
+            Bu ekran salt okunurdur; not ekleme ve olayı kapatma işlemleri henüz geliştirme aşamasındadır.
+            {% endif %}
+        </p>
+    </div>
+</div>
+
+<div class="card shadow-sm">
+    <div class="card-body p-4">
+        <h2 class="h5">Olay Geçmişi</h2>
+
+        {% if hareketler %}
+        <p class="text-body-secondary small">İşlemler eskiden yeniye doğru sıralanır.</p>
+
+        {% if hareketler_kisaltildi %}
+        <div class="alert alert-warning small" role="alert">
+            Geçmiş çok uzun olduğu için yalnızca en eski {{ gecmis_limiti }} kayıt gösteriliyor.
+        </div>
+        {% endif %}
+
+        <div class="table-responsive">
+            <table class="table table-striped table-sm align-middle mb-0">
+                <thead>
+                    <tr>
+                        <th scope="col">Sıra</th>
+                        <th scope="col">Zaman (UTC+03:00)</th>
+                        <th scope="col">İşlem</th>
+                        <th scope="col">Kullanıcı</th>
+                        <th scope="col">Açıklama</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    {% for hareket in hareketler %}
+                    <tr>
+                        <td>{{ loop.index }}</td>
+                        <td>{{ hareket.olusturulma | zaman }}</td>
+                        <td>{{ islem_etiketleri.get(hareket.islem_turu, hareket.islem_turu) }}</td>
+                        <td>{{ hareket.kullanici_adi }}</td>
+                        {# Satır sonları <br> olur; <br> şablonun kendisindendir, her satırın metni ayrı ayrı kaçışlanır. #}
+                        <td><div class="text-break">{% if hareket.aciklama %}{% for satir in hareket.aciklama.splitlines() %}{{ satir }}{% if not loop.last %}<br>{% endif %}{% endfor %}{% else %}-{% endif %}</div></td>
+                    </tr>
+                    {% endfor %}
+                </tbody>
+            </table>
+        </div>
+        {% else %}
+        <p class="mb-0">Bu olay için henüz kayıtlı işlem yok.</p>
+        {% endif %}
+    </div>
+</div>
+{% endblock %}

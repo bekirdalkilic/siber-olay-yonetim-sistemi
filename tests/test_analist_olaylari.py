@@ -431,11 +431,13 @@ def test_olmayan_islemler_planlanan_olarak_belirtilir_ve_dugme_yok(istemci, sist
     sistem.olaylar = [ornek_olay()]
     govde = analist_sayfasi(istemci).get_data(as_text=True)
     assert "henüz geliştirme aşamasındadır" in govde
-    # Sayfada olay işlemi yapan form/düğme/bağlantı yok: yalnızca temel şablondaki "Çıkış yap" formu var.
+    # Sayfada olay işlemi yapan form/düğme yok: yalnızca temel şablondaki "Çıkış yap" formu var.
     assert govde.count("<form") == 1 and 'action="/cikis"' in govde
     assert govde.count("<button") == 1
     tbody = re.search(r"<tbody>(.*?)</tbody>", govde, re.S).group(1)
-    assert "<a " not in tbody and "<form" not in tbody and "<button" not in tbody
+    assert "<form" not in tbody and "<button" not in tbody
+    # Tablodaki tek bağlantı, salt okunur olay detayı (GET) bağlantısıdır; yazma işlemi bağlantısı yok.
+    assert re.findall(r'<a [^>]*href="([^"]*)"', tbody) == ["/analist/olay/1"]
     for yazma_metni in ("Kapat</", "Yeniden ata", "Durumu değiştir"):
         assert yazma_metni not in govde
 
