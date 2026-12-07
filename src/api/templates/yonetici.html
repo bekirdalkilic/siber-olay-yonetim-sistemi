@@ -3,6 +3,9 @@
 {% block baslik %}Yönetici Paneli{% endblock %}
 
 {% block icerik %}
+{# Durum etiketleri analist.html ve olay_detay.html ile aynı eşlemedir. #}
+{% set durum_etiketleri = {"beklemede": "Beklemede", "atandi": "Atandı", "inceleniyor": "İnceleniyor", "kapatildi": "Kapatıldı"} %}
+{% set durum_renkleri = {"atandi": "text-bg-primary", "inceleniyor": "text-bg-warning", "kapatildi": "text-bg-success"} %}
 <div class="card shadow-sm mb-4">
     <div class="card-body p-4">
         <h1 class="h3">Yönetici Paneli</h1>
@@ -23,14 +26,22 @@
         <ul>
             <li>Kullanıcı hesaplarını yönetme</li>
             <li>Kayıtlı cihazları görüntüleme</li>
+            {% if not olay_durumu_gorunur %}
             <li>Olay durumunu takip etme</li>
+            {% endif %}
         </ul>
 
         <p class="mb-0">
             <small>
+                {% if olay_durumu_gorunur %}
+                Kullanıcı yönetimi ve cihaz listesi henüz geliştirme
+                aşamasındadır. Olay durumu ve atanan analist aşağıdaki
+                tabloda izlenebilir; tablo yalnızca görüntüleme içindir.
+                {% else %}
                 Kullanıcı yönetimi, cihaz listesi ve
                 olay durum takibi henüz geliştirme
                 aşamasındadır.
+                {% endif %}
             </small>
         </p>
     </div>
@@ -43,6 +54,9 @@
         <p class="text-body-secondary small">
             Veritabanındaki en güncel 50 olay, son görülme zamanına göre.
             Güncel listeyi görmek için sayfayı yenileyin.
+            {% if not olay_durumu_gorunur %}
+            Durum ve atanan analist sütunları, analist olay özelliği kapalı olduğu için gösterilmiyor.
+            {% endif %}
         </p>
 
         {% if olaylar %}
@@ -50,10 +64,15 @@
             <table class="table table-striped table-sm align-middle mb-0">
                 <thead>
                     <tr>
+                        <th scope="col">Olay ID</th>
                         <th scope="col">Olay türü</th>
                         <th scope="col">Kaynak IP</th>
                         <th scope="col">Hedef IP</th>
                         <th scope="col">Cihaz</th>
+                        {% if olay_durumu_gorunur %}
+                        <th scope="col">Durum</th>
+                        <th scope="col">Atanan analist</th>
+                        {% endif %}
                         <th scope="col">Son görülme (UTC+03:00)</th>
                         <th scope="col">Tekrar sayısı</th>
                     </tr>
@@ -61,10 +80,15 @@
                 <tbody>
                     {% for olay in olaylar %}
                     <tr>
+                        <td>{{ olay.id }}</td>
                         <td>{{ olay.olay_turu }}</td>
                         <td>{{ olay.kaynak_ip }}</td>
                         <td>{{ olay.hedef_ip or "-" }}</td>
                         <td>{{ olay.cihaz_adi }}</td>
+                        {% if olay_durumu_gorunur %}
+                        <td><span class="badge {{ durum_renkleri.get(olay.durum, 'text-bg-secondary') }}">{{ durum_etiketleri.get(olay.durum, olay.durum) }}</span></td>
+                        <td>{% if olay.atanan_kullanici %}{{ olay.atanan_kullanici }}{% else %}<span class="text-body-secondary">Atanmadı</span>{% endif %}</td>
+                        {% endif %}
                         <td>{{ olay.son_gorulme | zaman }}</td>
                         <td>{{ olay.tekrar_sayisi }}</td>
                     </tr>

@@ -1,7 +1,8 @@
 """Web arayüzü: giriş, çıkış ve rol bazlı sayfalar (Flask Blueprint).
 
 Akış: /giris -> CSRF kontrolü -> giris_isle -> oturum -> /yonetici (yetki=1) ya da /analist (yetki=0)
-/yonetici sayfası veritabanındaki son olayları tablo olarak listeler.
+/yonetici sayfası veritabanındaki son olayları tablo olarak listeler (Olay ID her zaman; durum ve atanan analist
+yalnızca ANALYST_EVENTS_ENABLED açıkken, çünkü olaylar.atanan_id/durum 002 şemasındadır).
 /analist sayfası (ANALYST_EVENTS_ENABLED açıksa) yalnızca giriş yapan analiste atanmış olayları listeler.
 /analist/olay/<id> sayfası (aynı bayrak) analistin KENDİ olayının detayını ve geçmişini gösterir (sadece okuma).
 POST /analist/olay/<id>/incelemeye-basla (aynı bayrak) atanmış olayı "inceleniyor" durumuna geçirir.
@@ -196,7 +197,9 @@ def yonetici():
         olaylar = son_olaylari_getir(current_app.config["DATABASE_URL"])
     except psycopg.Error as db_hatasi:
         return veritabani_hatasi_sayfasi(db_hatasi)
-    return render_template("yonetici.html", kullanici=kullanici, olaylar=olaylar)
+    # Durum ve atanan analist sütunları yalnızca bayrak açıkken sorgulanır (db.son_olaylari_getir ile aynı bayrak).
+    return render_template("yonetici.html", kullanici=kullanici, olaylar=olaylar,
+                           olay_durumu_gorunur=analist_olaylari_acik_mi())
 
 
 @web.get("/analist")

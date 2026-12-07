@@ -384,7 +384,7 @@ def ornek_olay(**degisiklik):
 def tablo_satirlari(govde):
     """Olay tablosunun gövde satırlarını [[hücre, ...], ...] olarak döndürür."""
     tbody = re.search(r"<tbody>(.*?)</tbody>", govde, re.S).group(1)
-    return [[hucre.strip() for hucre in re.findall(r"<td>(.*?)</td>", satir, re.S)]
+    return [[re.sub(r"<[^>]+>", "", hucre).strip() for hucre in re.findall(r"<td[^>]*>(.*?)</td>", satir, re.S)]
             for satir in re.findall(r"<tr>(.*?)</tr>", tbody, re.S)]
 
 
@@ -402,13 +402,15 @@ def test_yonetici_olaylari_tabloda_gorur(istemci, kullanicilar):
     yanit = yonetici_olarak_ac(istemci)
     govde = yanit.get_data(as_text=True)
     assert yanit.status_code == 200
-    for baslik in ("Olay türü", "Kaynak IP", "Hedef IP", "Cihaz", "Son görülme", "Tekrar sayısı"):
+    for baslik in ("Olay ID", "Olay türü", "Kaynak IP", "Hedef IP", "Cihaz", "Son görülme", "Tekrar sayısı"):
         assert baslik in govde
+    # Bayrak kapalıyken (eski şema uyumu) Durum ve Atanan analist sütunları YOKTUR; yalnızca Olay ID eklenmiştir.
+    assert "Atanan analist" not in govde and ">Durum<" not in govde
     # Sıra veritabanından geldiği gibi korunur; hedef IP'si olmayan (SSH) olay "-" ile gösterilir;
     # zaman UTC+03:00 olarak yazılır (10:58:18 UTC = 13:58:18).
     assert tablo_satirlari(govde) == [
-        ["port_scan", "198.51.100.7", "10.0.0.2", "demo-fw-02", "2026-11-24 13:58:18", "1"],
-        ["ssh_brute_force", "203.0.113.5", "-", "demo-fw-01", "2026-11-24 13:58:18", "3"],
+        ["2", "port_scan", "198.51.100.7", "10.0.0.2", "demo-fw-02", "2026-11-24 13:58:18", "1"],
+        ["1", "ssh_brute_force", "203.0.113.5", "-", "demo-fw-01", "2026-11-24 13:58:18", "3"],
     ]
     assert kullanicilar.olay_cagrilari == [DB_ADRESI]
 

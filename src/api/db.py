@@ -49,6 +49,24 @@ LIMIT %s
 """
 OLAY_LISTE_LIMITI = 50
 
+# Yönetici listesinin DURUMLU hâli: aynı sorgu + olaylar.durum + atanan analistin kullanıcı adı.
+# Yalnızca ANALYST_EVENTS_ENABLED açıkken kullanılır, çünkü olaylar.atanan_id ve olaylar.durum
+# 002_olay_atama.sql ile eklenir (bayrak kapalıyken yukarıdaki sorgu eski şemada da çalışır).
+#  - LEFT JOIN kullanicilar: atanmamış olayda atanan_id NULL'dur; INNER JOIN bu olayları listeden
+#    düşürürdü. LEFT JOIN ile satır kalır ve k.kullanici_adi NULL gelir (sayfa "Atanmadı" yazar).
+#  - kullanicilar tablosundan yalnızca kullanici_adi okunur (parola özeti vb. hiç seçilmez).
+#  - kullanicilar.kullanici_adi UNIQUE ve k.id birincil anahtar: satır sayısı ve sıralama değişmez.
+OLAY_LISTE_DURUMLU_SORGUSU = """
+SELECT o.id, o.olay_turu, host(o.kaynak_ip), host(o.hedef_ip),
+       c.cihaz_adi, o.son_gorulme, o.tekrar_sayisi,
+       o.durum, k.kullanici_adi
+FROM olaylar AS o
+JOIN cihazlar AS c ON c.id = o.cihaz_id
+LEFT JOIN kullanicilar AS k ON k.id = o.atanan_id
+ORDER BY o.son_gorulme DESC, o.id DESC
+LIMIT %s
+"""
+
 # Analist panelindeki "Bana Atanan Olaylar" listesi (sadece okur).
 # Yönetici listesiyle aynı sıralama ve limit; fark: WHERE o.atanan_id = %s.
 # Filtre SQL'de yapılır: başka analistin olayları Python'a hiç gelmez. Analist kimliği
@@ -222,10 +240,33 @@ def son_olaylari_getir(database_url, limit=OLAY_LISTE_LIMITI):
     database_url: bağlantı adresi (olay_isle ile aynı). limit: en fazla kaç olay (varsayılan 50).
     Döndürür: sözlük listesi; olay yoksa boş liste. Her sözlükte id, olay_turu, kaynak_ip,
         hedef_ip (SSH'ta None), cihaz_adi, son_gorulme (saat dilimli datetime), tekrar_sayisi vardır.
+    ANALYST_EVENTS_ENABLED açıksa (analist_olaylari_acik_mi) her sözlükte ayrıca durum (beklemede / atandi /
+        inceleniyor / kapatildi) ve atanan_kullanici (atanan analistin kullanıcı adı; atanmamışsa None) bulunur
+        ve olaylar.atanan_id ile kullanicilar.id LEFT JOIN ile eşleşir: atanmamış olaylar da listede kalır.
+        Bayrak kapalıyken bu iki anahtar YOKTUR ve 002'ye hiç dokunulmaz (eski şemada da çalışır).
+    Bayrak 002 uygulanmadan açılırsa psycopg.errors.UndefinedColumn yükselir (web.py 503 gösterir).
     Veritabanı hataları psycopg.Error olarak yukarı (web.py'ye) fırlar.
     """
+    durumlu = analist_olaylari_acik_mi()
+    sorgu = OLAY_LISTE_DURUMLU_SORGUSU if durumlu else OLAY_LISTE_SORGUSU
     with psycopg.connect(database_url, connect_timeout=5) as conn:
-        satirlar = conn.execute(OLAY_LISTE_SORGUSU, (limit,)).fetchall()
+        satirlar = conn.execute(sorgu, (limit,)).fetchall()
+    if durumlu:
+        return [
+            {
+                "id": id_,
+                "olay_turu": olay_turu,
+                "kaynak_ip": kaynak_ip,
+                "hedef_ip": hedef_ip,
+                "cihaz_adi": cihaz_adi,
+                "son_gorulme": son_gorulme,
+                "tekrar_sayisi": tekrar_sayisi,
+                "durum": durum,
+                "atanan_kullanici": atanan_kullanici,
+            }
+            for (id_, olay_turu, kaynak_ip, hedef_ip, cihaz_adi, son_gorulme, tekrar_sayisi,
+                 durum, atanan_kullanici) in satirlar
+        ]
     return [
         {
             "id": id_,
