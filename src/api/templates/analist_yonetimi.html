@@ -1,0 +1,109 @@
+{% extends "temel.html" %}
+{% block baslik %}{{ t("Analist Yönetimi") }}{% endblock %}
+
+{% block icerik %}
+{% set tur_etiketleri = {"port_scan": t("Port tarama"), "ssh_brute_force": t("SSH kaba kuvvet")} %}
+<p><a href="{{ url_for('web.yonetici') }}">&larr; {{ t("Yönetici Paneli") }}</a></p>
+
+<div class="card shadow-sm mb-4">
+    <div class="card-body p-4">
+        <h1 class="h4">{{ t("Yeni analist") }}</h1>
+        <form method="post" action="{{ url_for('web.analist_olustur_isle') }}" autocomplete="off">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+            <div class="row g-3">
+                <div class="col-md-4">
+                    <label for="kullanici_adi" class="form-label">{{ t("Kullanıcı adı") }}</label>
+                    <input type="text" class="form-control" id="kullanici_adi" name="kullanici_adi"
+                           minlength="3" maxlength="50" pattern="[A-Za-z0-9_.\-]+" required autocomplete="off">
+                    <div class="form-text">{{ t("3-50 karakter: harf, rakam, nokta, alt çizgi, tire.") }}</div>
+                </div>
+                <div class="col-md-4">
+                    <label for="parola" class="form-label">{{ t("Parola") }}</label>
+                    <input type="password" class="form-control" id="parola" name="parola"
+                           minlength="10" maxlength="256" required autocomplete="new-password">
+                    <div class="form-text">{{ t("En az 10 karakter; kullanıcı adından farklı olmalı.") }}</div>
+                </div>
+                <div class="col-md-4">
+                    <span class="form-label d-block">{{ t("Uzmanlık") }}</span>
+                    {% for tur in uzmanliklar %}
+                    <div class="form-check">
+                        <input class="form-check-input" type="checkbox" name="uzmanlik" value="{{ tur }}" id="yeni_{{ tur }}">
+                        <label class="form-check-label" for="yeni_{{ tur }}">{{ tur_etiketleri.get(tur, tur) }} ({{ tur }})</label>
+                    </div>
+                    {% endfor %}
+                    <div class="form-check mt-2">
+                        <input class="form-check-input" type="checkbox" name="aktif" value="1" id="yeni_aktif" checked>
+                        <label class="form-check-label" for="yeni_aktif">{{ t("Aktif") }}</label>
+                    </div>
+                </div>
+            </div>
+            <button type="submit" class="btn btn-primary mt-3">{{ t("Analist oluştur") }}</button>
+        </form>
+    </div>
+</div>
+
+<div class="card shadow-sm">
+    <div class="card-body p-4">
+        <h2 class="h5">{{ t("Analistler") }}</h2>
+        <p class="text-body-secondary small">
+            {% if dil == "en" %}Analysts are never deleted; a deactivated analyst receives no new incidents and cannot log in, and their history is kept.
+            Their open incidents remain; they can be given to another analyst via <a href="{{ url_for('web.yeniden_atama_listesi') }}">Incident Reassignment</a>.{% else %}Analistler silinmez; pasif yapılan analiste yeni olay atanmaz ve giriş yapamaz, geçmiş kayıtları korunur.
+            Atanmış açık olayları kalır; <a href="{{ url_for('web.yeniden_atama_listesi') }}">Olay Yeniden Atama</a> ile başka analiste verilebilir.{% endif %}
+        </p>
+        {% if analistler %}
+        <div class="table-responsive">
+            <table class="table table-striped table-sm align-middle mb-0">
+                <thead>
+                    <tr>
+                        <th scope="col">{{ t("Kullanıcı adı") }}</th>
+                        <th scope="col">{{ t("Durum") }}</th>
+                        <th scope="col">{{ t("Açık olay") }}</th>
+                        <th scope="col">{{ t("Uzmanlık") }}</th>
+                        <th scope="col">{{ t("İşlem") }}</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    {% for a in analistler %}
+                    <tr>
+                        <td>{{ a.kullanici_adi }}</td>
+                        <td>
+                            {% if a.aktif_mi %}<span class="badge text-bg-success">{{ t("Aktif") }}</span>
+                            {% else %}<span class="badge text-bg-secondary">{{ t("Pasif") }}</span>{% endif %}
+                        </td>
+                        <td>{{ a.acik_olay }}</td>
+                        <td>
+                            <form method="post" action="{{ url_for('web.analist_uzmanligi_isle', analist_id=a.id) }}" class="d-flex flex-wrap align-items-center gap-2 m-0">
+                                <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                                {% for tur in uzmanliklar %}
+                                <span class="form-check form-check-inline m-0">
+                                    <input class="form-check-input" type="checkbox" name="uzmanlik" value="{{ tur }}"
+                                           id="u_{{ a.id }}_{{ tur }}" {% if tur in a.uzmanliklar %}checked{% endif %}>
+                                    <label class="form-check-label" for="u_{{ a.id }}_{{ tur }}">{{ tur }}</label>
+                                </span>
+                                {% endfor %}
+                                <button type="submit" class="btn btn-outline-secondary btn-sm">{{ t("Kaydet") }}</button>
+                            </form>
+                        </td>
+                        <td>
+                            <form method="post" action="{{ url_for('web.analist_aktifligi_isle', analist_id=a.id) }}" class="m-0">
+                                <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                                {% if a.aktif_mi %}
+                                <input type="hidden" name="aktif" value="0">
+                                <button type="submit" class="btn btn-outline-danger btn-sm">{{ t("Pasifleştir") }}</button>
+                                {% else %}
+                                <input type="hidden" name="aktif" value="1">
+                                <button type="submit" class="btn btn-outline-success btn-sm">{{ t("Aktifleştir") }}</button>
+                                {% endif %}
+                            </form>
+                        </td>
+                    </tr>
+                    {% endfor %}
+                </tbody>
+            </table>
+        </div>
+        {% else %}
+        <p class="mb-0">{{ t("Henüz analist yok.") }}</p>
+        {% endif %}
+    </div>
+</div>
+{% endblock %}

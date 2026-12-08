@@ -1,0 +1,42 @@
+{% extends "temel.html" %}
+{% set durum_etiketleri = {"atandi": "Atandı", "inceleniyor": "İnceleniyor"} %}
+{% block baslik %}{{ t("Olay Yeniden Atama") }}{% endblock %}
+
+{% block icerik %}
+{% set oncelik_etiketleri = {"dusuk": "Düşük", "orta": "Orta", "yuksek": "Yüksek", "kritik": "Kritik"} %}
+<p><a href="{{ url_for('web.yeniden_atama_listesi') }}">&larr; {{ t("Olay Yeniden Atama") }}</a></p>
+<div class="card shadow-sm">
+    <div class="card-body p-4">
+        <h1 class="h4">{% if dil == "en" %}Reassign incident #{{ olay.id }}{% else %}Olay #{{ olay.id }} yeniden ata{% endif %}</h1>
+        <dl class="row mb-3">
+            <dt class="col-sm-3">{{ t("Olay türü") }}</dt><dd class="col-sm-9">{{ olay.olay_turu }}</dd>
+            <dt class="col-sm-3">{{ t("Kaynak IP") }}</dt><dd class="col-sm-9">{{ olay.kaynak_ip }}</dd>
+            <dt class="col-sm-3">{{ t("Cihaz") }}</dt><dd class="col-sm-9">{{ olay.cihaz_adi }}</dd>
+            <dt class="col-sm-3">{{ t("Durum") }}</dt><dd class="col-sm-9">{{ cevir(durum_etiketleri.get(olay.durum, olay.durum)) }}</dd>
+            <dt class="col-sm-3">{{ t("Öncelik") }}</dt><dd class="col-sm-9">{{ cevir(oncelik_etiketleri.get(olay.oncelik, olay.oncelik)) }}</dd>
+            <dt class="col-sm-3">{{ t("Şimdiki analist") }}</dt><dd class="col-sm-9">{{ olay.atanan_kullanici }}</dd>
+        </dl>
+
+        {% if adaylar %}
+        <form method="post" action="{{ url_for('web.yeniden_atama_isle', olay_id=olay.id) }}">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+            <div class="mb-3">
+                <label for="analist_id" class="form-label">{{ t("Yeni analist") }}</label>
+                <select class="form-select" id="analist_id" name="analist_id" required>
+                    <option value="" selected disabled>{{ t("Seçin") }}</option>
+                    {% for a in adaylar %}
+                    <option value="{{ a.id }}">{{ a.kullanici_adi }} ({{ a.acik_olay }} {% if dil == "en" %}open incidents{% else %}açık olay{% endif %})</option>
+                    {% endfor %}
+                </select>
+                <div class="form-text">{{ t("Yalnızca aktif, bu olay türünde uzman ve 5 açık olayın altındaki analistler listelenir.") }}</div>
+            </div>
+            <button type="submit" class="btn btn-primary">{{ t("Yeniden ata") }}</button>
+        </form>
+        {% else %}
+        <div class="alert alert-warning mb-0" role="status">
+            {{ t("Bu olay için uygun analist yok (aktif, uzman ve 5 açık olayın altında olan başka analist bulunamadı).") }}
+        </div>
+        {% endif %}
+    </div>
+</div>
+{% endblock %}

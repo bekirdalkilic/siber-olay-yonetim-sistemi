@@ -128,11 +128,17 @@ def test_sutunlar_tipler_ve_bos_olabilirlik():
                WHERE attrelid = 'public.olay_hareketleri'::regclass AND attnum > 0 AND NOT attisdropped
                ORDER BY attnum"""
         ).fetchall()
+    # 005 (yeniden açma) uygulandıysa kullanici_id NULL olabilir (yalnızca sistem kaynaklı yeniden_acildi için; bunu
+    # kısıt sınırlar, bkz. test_olay_yeniden_acma.py). Uygulanmadıysa NOT NULL kalır.
+    with psycopg.connect(ADMIN_URL) as conn:
+        kullanici_zorunlu = not conn.execute(
+            "SELECT 1 FROM pg_constraint WHERE conrelid = 'public.olay_hareketleri'::regclass"
+            " AND conname = 'olay_hareketleri_sistem_kullanicisiz'").fetchone()
     # attidentity: 'a' = GENERATED ALWAYS (uygulama id veremez), '' = identity değil
     assert satirlar == [
         ("id", "bigint", True, "a"),
         ("olay_id", "bigint", True, ""),
-        ("kullanici_id", "bigint", True, ""),
+        ("kullanici_id", "bigint", kullanici_zorunlu, ""),
         ("islem_turu", "text", True, ""),
         ("aciklama", "text", False, ""),
         ("olusturulma", "timestamp with time zone", True, ""),
@@ -266,9 +272,14 @@ def test_zorunlu_sutunlar_bos_olamaz(olay_ve_analist, sutun):
     olay, analist = olay_ve_analist
     degerler = {"olay_id": olay, "kullanici_id": analist, "islem_turu": "not_eklendi", "aciklama": "x"}
     degerler[sutun] = None
-    with pytest.raises(psycopg.errors.NotNullViolation) as hata:
+    # kullanici_id: 005 öncesi NOT NULL (NotNullViolation); 005 sonrası NULL yalnızca yeniden_acildi'ya özel kuralla
+    # sınırlıdır, diğer türlerde CheckViolation ile reddedilir.
+    with pytest.raises((psycopg.errors.NotNullViolation, psycopg.errors.CheckViolation)) as hata:
         hareket_ekle(degerler["olay_id"], degerler["kullanici_id"], degerler["islem_turu"], degerler["aciklama"])
-    assert hata.value.diag.column_name == sutun
+    if isinstance(hata.value, psycopg.errors.NotNullViolation):
+        assert hata.value.diag.column_name == sutun
+    else:
+        assert sutun == "kullanici_id" and hata.value.diag.constraint_name == "olay_hareketleri_sistem_kullanicisiz"
 
 
 def test_gecmisi_olan_olay_ve_kullanici_silinemez(olay_ve_analist):

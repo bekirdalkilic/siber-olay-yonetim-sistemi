@@ -271,15 +271,30 @@ def test_db_kullanici_getir_aktif_kullaniciyi_doner():
 
 
 @veritabani_gerekli
-def test_db_siber_api_hesap_olusturamaz_parola_ve_yetki_degistiremez():
+def test_db_siber_api_parola_ve_yetki_degistiremez_hesap_silemez():
+    """004 (analist yönetimi) siber_api'ye dar bir INSERT ve UPDATE(aktif_mi) yetkisi verir; parola, yetki, sayaç
+    değiştirmek ve hesap silmek hiçbir durumda yasaktır. 004 uygulanmamışsa INSERT da yasaktır."""
     kimlik, ad = yeni_kullanici(yetki=0)
     with psycopg.connect(API_URL) as conn:
-        with pytest.raises(psycopg.errors.InsufficientPrivilege):
-            conn.execute("INSERT INTO kullanicilar (kullanici_adi, parola_hash, yetki)"
-                         " VALUES ('hile_x', %s, 1)", (HASH,))
+        ekleyebilir = conn.execute(
+            "SELECT has_column_privilege('siber_api', 'public.kullanicilar', 'kullanici_adi', 'INSERT')"
+        ).fetchone()[0]
+    if not ekleyebilir:   # 004 yok: hesap eklenemez
+        with psycopg.connect(API_URL) as conn:
+            with pytest.raises(psycopg.errors.InsufficientPrivilege):
+                conn.execute("INSERT INTO kullanicilar (kullanici_adi, parola_hash, yetki)"
+                             " VALUES ('hile_x', %s, 1)", (HASH,))
+    else:                 # 004 var: id ve sayaç sütunlarına yine yazamaz
+        with psycopg.connect(API_URL) as conn:
+            with pytest.raises(psycopg.errors.InsufficientPrivilege):
+                conn.execute("INSERT INTO kullanicilar (kullanici_adi, parola_hash, yetki, hatali_giris)"
+                             " VALUES ('hile_x', %s, 0, 0)", (HASH,))
     with psycopg.connect(API_URL) as conn:
         with pytest.raises(psycopg.errors.InsufficientPrivilege):
             conn.execute("UPDATE kullanicilar SET yetki = 1 WHERE id = %s", (kimlik,))
     with psycopg.connect(API_URL) as conn:
         with pytest.raises(psycopg.errors.InsufficientPrivilege):
             conn.execute("UPDATE kullanicilar SET parola_hash = %s WHERE id = %s", (HASH, kimlik))
+    with psycopg.connect(API_URL) as conn:
+        with pytest.raises(psycopg.errors.InsufficientPrivilege):
+            conn.execute("DELETE FROM kullanicilar WHERE id = %s", (kimlik,))

@@ -16,7 +16,7 @@ from src.log_reader import read_log_lines
 from src.nft_parser import parse_nft_line
 from src.port_scan_detector import detect_port_scan
 # Ortak parçalar SSH ajanından alınır (kopyalanmaz): aynı hata sınıfı, saat dilimi ve HTTP kodu.
-from src.ssh_ajan import VARSAYILAN_API_URL, AjanHatasi, olay_gonder, zaman_dilimi_coz
+from src.ssh_ajan import AjanHatasi, argumanlari_oku, olay_gonder, zaman_dilimi_coz
 
 
 def nft_alarmlari_bul(log_yolu, yil):
@@ -61,29 +61,11 @@ def alarmi_olaya_cevir(alarm, cihaz_adi, saat_dilimi):
     }
 
 
-def argumanlari_oku(argv, ortam):
-    ayristirici = argparse.ArgumentParser(
-        prog="python -m src.nft_ajan",
-        description="nftables log dosyasındaki port taraması alarmlarını API'ye gönderir.",
-    )
-    ayristirici.add_argument("--log", required=True, help="nftables log dosyası")
-    ayristirici.add_argument("--yil", type=int, required=True,
-                             help="logun yılı (syslog'da yıl yoktur), örn. 2026")
-    ayristirici.add_argument("--cihaz-adi", default=ortam.get("CIHAZ_ADI"),
-                             help="DB'deki cihaz adı (ya da CIHAZ_ADI ortam değişkeni)")
-    ayristirici.add_argument("--saat-dilimi", default=ortam.get("LOG_SAAT_DILIMI"),
-                             help="logun saat dilimi, örn. Europe/Istanbul (ya da LOG_SAAT_DILIMI)")
-    ayristirici.add_argument("--api-url", default=ortam.get("API_URL", VARSAYILAN_API_URL),
-                             help=f"API adresi (varsayılan {VARSAYILAN_API_URL})")
-    ayristirici.add_argument("--kuru-calistirma", action="store_true",
-                             help="sadece JSON'u yazdır, API'ye gönderme")
-    return ayristirici.parse_args(argv)
-
-
 def main(argv=None, ortam=None):
     """Komutu çalıştırır; çıkış kodu döndürür: 0 başarılı, 1 gönderim hatası, 2 ayar/dosya hatası."""
     ortam = os.environ if ortam is None else ortam
-    args = argumanlari_oku(argv, ortam)
+    args = argumanlari_oku(argv, ortam, "python -m src.nft_ajan",
+                           "nftables log dosyasındaki port taraması alarmlarını API'ye gönderir.")
     api_anahtari = ortam.get("API_KEY", "")
     cihaz_adi = (args.cihaz_adi or "").strip()  # boşlukları at; verilmediyse ""
 

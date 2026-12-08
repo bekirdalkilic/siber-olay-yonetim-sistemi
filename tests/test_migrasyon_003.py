@@ -95,7 +95,8 @@ def test_sifirdan_kurulum_sirasi_calisir(kurulu_002):
     uygula(kurulu_002, M003)
     assert tablo_var_mi(kurulu_002)
     kisitlar = {satir[0] for satir in sorgu(
-        kurulu_002, "SELECT conname FROM pg_constraint WHERE conrelid = 'public.olay_hareketleri'::regclass")}
+        kurulu_002, "SELECT conname FROM pg_constraint WHERE conrelid = 'public.olay_hareketleri'::regclass"
+        " AND contype <> 'n'")}   # 'n' (NOT NULL kısıtı): PostgreSQL 18 bunları da pg_constraint'te listeler
     assert kisitlar == {
         "olay_hareketleri_pk", "olay_hareketleri_olay_fk", "olay_hareketleri_kullanici_fk",
         "olay_hareketleri_islem_turu_gecerli", "olay_hareketleri_aciklama_dolu",

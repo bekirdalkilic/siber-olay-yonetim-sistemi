@@ -1,27 +1,15 @@
-"""Analistin olay inceleme işlemleri: incelemeye başlama, not ekleme ve kapatma.
-
-Kullanım (route'lar sonraki aşamada bu işlevleri çağıracak):
+"""Analistin olay işlemleri: incelemeye başlama, not ekleme ve kapatma.
 
     incelemeye_basla(database_url, olay_id, kullanici_id, aciklama=None)   atandi    -> inceleniyor
     not_ekle(database_url, olay_id, kullanici_id, aciklama)                 inceleniyor (durum değişmez)
     olayi_kapat(database_url, olay_id, kullanici_id, aciklama)              inceleniyor -> kapatildi
 
-kullanici_id, web katmanında oturumdan çıkıp VERİTABANINDA doğrulanmış kullanıcının id'si olmalıdır;
-URL, form ya da query parametresinden ALINMAZ. Her işlev kendi bağlantısını açar ve TEK transaction'da çalışır:
-olaylar.durum güncellemesi ile olay_hareketleri kaydı birlikte COMMIT edilir ya da birlikte geri alınır.
+kullanici_id web katmanında VERİTABANINDA doğrulanmış kullanıcıdan gelir (URL/form'dan değil). Her işlev TEK
+transaction'da çalışır: durum güncellemesi ile olay_hareketleri kaydı birlikte COMMIT edilir ya da geri alınır.
 
-Dönüş: {"hareket_id", "olay_id", "islem_turu", "durum" (işlemden sonraki durum), "olusturulma"}.
-
-Hatalar iki türlüdür:
-  - OlayIslemHatasi: iş kuralı reddi. "kod" alanı route'un HTTP yanıtını seçmesi içindir:
-        gecersiz_aciklama  açıklama boş/uzun/geçersiz            -> 422
-        yetkisiz           kullanıcı yok, pasif ya da analist değil -> 403
-        olay_bulunamadi    olay yok YA DA başka analistin          -> 404 (ikisi ayırt edilemez)
-        gecersiz_durum     olay bu işlem için uygun durumda değil   -> 409 (tekrarlanan işlemler de buraya düşer)
-    Mesajlar sabittir; kullanıcının gönderdiği değeri ya da veritabanı ayrıntısını içermez.
-  - psycopg.Error: bağlantı/veritabanı hatası (kilit beklemesi dolması, deadlock dahil). Yutulmaz, aynen yukarı çıkar;
-    route 503'e çevirmelidir. Bu modül hiçbir şey yazdırmaz ve kaydetmez, böylece gizli bilgi sızmaz.
-  - ValueError: programlama hatası (kimlik tam sayı değil, bilinmeyen işlem türü).
+OlayIslemHatasi = iş kuralı reddi; kod -> HTTP durumu: gecersiz_aciklama 422, yetkisiz 403,
+olay_bulunamadi 404 (olay yok YA DA başkasının: ayırt edilemez), gecersiz_durum 409. Mesajlar sabittir.
+psycopg.Error yutulmaz (route 503 verir). ValueError programlama hatasıdır.
 """
 import unicodedata
 
@@ -49,10 +37,6 @@ class OlayIslemHatasi(Exception):
         super().__init__(mesaj)
         self.kod = kod
         self.mesaj = mesaj
-
-
-def _hata_gecersiz_aciklama(mesaj):
-    return OlayIslemHatasi("gecersiz_aciklama", mesaj)
 
 
 # Sorgularda değerler %s ile AYRI gönderilir (parametreli sorgu); SQL metnine hiçbir değer yapıştırılmaz.
@@ -104,24 +88,24 @@ def aciklama_temizle(aciklama, zorunlu):
     elif isinstance(aciklama, str):
         metin = aciklama.strip()
     else:
-        raise _hata_gecersiz_aciklama("Açıklama metin olmalı.")
+        raise OlayIslemHatasi("gecersiz_aciklama", "Açıklama metin olmalı.")
 
     if metin == "":
         if zorunlu:
-            raise _hata_gecersiz_aciklama("Açıklama boş olamaz.")
+            raise OlayIslemHatasi("gecersiz_aciklama", "Açıklama boş olamaz.")
         return None
     if len(metin) > ACIKLAMA_AZAMI:
-        raise _hata_gecersiz_aciklama(f"Açıklama en fazla {ACIKLAMA_AZAMI} karakter olabilir.")
+        raise OlayIslemHatasi("gecersiz_aciklama", f"Açıklama en fazla {ACIKLAMA_AZAMI} karakter olabilir.")
     # "Cc" = denetim karakterleri (NUL, ESC, DEL...). Satır sonu ve sekme serbest.
     if any(unicodedata.category(harf) == "Cc" and harf not in "\t\n\r" for harf in metin):
-        raise _hata_gecersiz_aciklama("Açıklama geçersiz karakter içeriyor.")
+        raise OlayIslemHatasi("gecersiz_aciklama", "Açıklama geçersiz karakter içeriyor.")
     # Yalnızca görünmez karakterlerden (örn. sıfır genişlikli boşluk) oluşan metin "boş" sayılır.
     if not any(harf.isprintable() and not harf.isspace() for harf in metin):
-        raise _hata_gecersiz_aciklama("Açıklama boş olamaz.")
+        raise OlayIslemHatasi("gecersiz_aciklama", "Açıklama boş olamaz.")
     try:
         metin.encode("utf-8")      # çift olmayan vekil (surrogate) karakterler PostgreSQL'e gönderilemez
     except UnicodeEncodeError:
-        raise _hata_gecersiz_aciklama("Açıklama geçersiz karakter içeriyor.") from None
+        raise OlayIslemHatasi("gecersiz_aciklama", "Açıklama geçersiz karakter içeriyor.") from None
     return metin
 
 

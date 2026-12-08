@@ -18,6 +18,8 @@ from pathlib import Path
 import psycopg
 import pytest
 
+from tests.dil_yardimcisi import eylemler, sayim
+
 from src.api.app import create_app
 from src.api.db import (
     OLAY_LISTE_LIMITI,
@@ -436,8 +438,8 @@ def test_liste_sayfasi_islemleri_detay_sayfasina_yonlendirir_ve_dugme_yok(istemc
         assert islem in govde
     assert "Detay" in govde and "sayfasından yapılır" in govde
     # Sayfada olay işlemi yapan form/düğme yok: yalnızca temel şablondaki "Çıkış yap" formu var.
-    assert govde.count("<form") == 1 and 'action="/cikis"' in govde
-    assert govde.count("<button") == 1
+    assert sayim(govde, "<form") == 1 and 'action="/cikis"' in govde
+    assert sayim(govde, "<button") == 1
     tbody = re.search(r"<tbody>(.*?)</tbody>", govde, re.S).group(1)
     assert "<form" not in tbody and "<button" not in tbody
     # Tablodaki tek bağlantı, salt okunur olay detayı (GET) bağlantısıdır; yazma işlemi bağlantısı yok.

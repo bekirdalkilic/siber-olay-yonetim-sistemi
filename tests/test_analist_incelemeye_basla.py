@@ -21,43 +21,26 @@ from datetime import datetime, timedelta, timezone
 import psycopg
 import pytest
 
+from tests.dil_yardimcisi import eylemler, sayim
+from tests.analist_yardimcisi import (  # noqa: F401  (fixture'lar ve yardımcılar bu modülden kullanılır)
+    API_ANAHTARI, CSRF_DESENI, DB_ADRESI, PAROLALAR, SCRIPT, SCRIPT_KACIS, SECRET_KEY, SIR, ZAMAN,
+    bayrak_acik, csrf_al, giris_yap, istemci, ortam_temiz, sahte_sistem_kur, sayfa_tokeni, uygulama_yap,
+)
+from tests.analist_yardimcisi import ornek_olay as _ortak_ornek_olay
+
 import src.api.inceleme as inceleme
 from src.api.app import create_app
 from src.api.inceleme import OlayIslemHatasi
 
-API_ANAHTARI = "test-api-anahtari"
-DB_ADRESI = "postgresql://kullanici:cok-gizli-sifre@localhost/test"
-SECRET_KEY = "x" * 40
-SIR = f"connection failed {DB_ADRESI} cok-gizli-sifre"
-PAROLALAR = {"yonetici1": "yonetici-parolasi-1", "analist1": "analist-parolasi-1", "analist2": "analist-parolasi-2"}
-ZAMAN = datetime(2026, 11, 24, 10, 58, 18, tzinfo=timezone.utc)
-SCRIPT = "<script>alert(1)</script>"
-SCRIPT_KACIS = "&lt;script&gt;alert(1)&lt;/script&gt;"
 BASLA_YAZISI = "İncelemeye Başla"
-
-
-@pytest.fixture(autouse=True)
-def ortam_temiz(monkeypatch):
-    """Her test özellik bayrakları KAPALI başlar (gerçek ortam değişkeni testi etkilemesin)."""
-    monkeypatch.delenv("ANALYST_EVENTS_ENABLED", raising=False)
-    monkeypatch.delenv("AUTO_ASSIGN_ENABLED", raising=False)
-
-
-@pytest.fixture
-def bayrak_acik(monkeypatch):
-    monkeypatch.setenv("ANALYST_EVENTS_ENABLED", "true")
 
 
 # ======================================================================
 # Sahte katman: kullanıcı tablosu, olaylar ve inceleme.py'nin davranışını taklit eden incelemeye_basla
 # ======================================================================
 
-def ornek_olay(id=5, atanan_id=2, durum="atandi", hareketler=(), **alan):
-    olay = {"id": id, "olay_turu": "port_scan", "kaynak_ip": "203.0.113.5", "hedef_ip": "10.0.0.2",
-            "cihaz_adi": "demo-fw-01", "durum": durum, "tekrar_sayisi": 3,
-            "ilk_gorulme": ZAMAN, "son_gorulme": ZAMAN, "olay_zamani": ZAMAN}
-    olay.update(alan)
-    return {"olay": olay, "atanan_id": atanan_id, "hareketler": list(hareketler)}
+def ornek_olay(*args, durum="atandi", **alan):
+    return _ortak_ornek_olay(*args, durum=durum, **alan)
 
 
 @pytest.fixture
@@ -67,42 +50,16 @@ def sistem(monkeypatch):
     Sahte incelemeye_basla, gerçeğin hata kodlarını taklit eder (olay_bulunamadi / gecersiz_durum) ve durumu
     değiştirir; böylece "tekrar tıklama" gibi akışlar rota seviyesinde de sınanabilir.
     """
-    durum = type("Durum", (), {})()
-    durum.tablo = {
-        1: {"id": 1, "kullanici_adi": "yonetici1", "yetki": 1},
-        2: {"id": 2, "kullanici_adi": "analist1", "yetki": 0},
-        3: {"id": 3, "kullanici_adi": "analist2", "yetki": 0},
-    }
-    durum.olaylar = []
+    durum = sahte_sistem_kur(monkeypatch)
     durum.basla_cagrilari = []      # (args, kwargs)
-    durum.kullanici_cagrilari = []
     durum.basla_hatasi = None       # doluysa incelemeye_basla bunu fırlatır
-
-    def sahte_giris(database_url, kullanici_adi, parola):
-        for k in durum.tablo.values():
-            if k["kullanici_adi"] == kullanici_adi and PAROLALAR.get(kullanici_adi) == parola:
-                return dict(k)
-        return None
-
-    def sahte_kullanici(url, kimlik):
-        durum.kullanici_cagrilari.append(kimlik)
-        return dict(durum.tablo[kimlik]) if kimlik in durum.tablo else None
-
-    def bul(olay_id):
-        return next((o for o in durum.olaylar if o["olay"]["id"] == olay_id), None)
-
-    def sahte_detay(database_url, analist_id, olay_id, **ayar):
-        o = bul(olay_id)
-        if o is None or o["atanan_id"] != analist_id:
-            return None
-        return {"olay": dict(o["olay"]), "hareketler": list(o["hareketler"]), "hareketler_kisaltildi": False}
 
     def sahte_basla(*args, **kwargs):
         durum.basla_cagrilari.append((args, kwargs))
         if durum.basla_hatasi is not None:
             raise durum.basla_hatasi
         database_url, olay_id, kullanici_id = args[:3]
-        o = bul(olay_id)
+        o = durum.bul(olay_id)
         if o is None or o["atanan_id"] != kullanici_id:
             raise OlayIslemHatasi("olay_bulunamadi", "Olay bulunamadı.")
         if o["olay"]["durum"] != "atandi":
@@ -114,42 +71,8 @@ def sistem(monkeypatch):
         return {"hareket_id": 1, "olay_id": olay_id, "islem_turu": "incelemeye_baslandi",
                 "durum": "inceleniyor", "olusturulma": ZAMAN}
 
-    monkeypatch.setattr("src.api.web.giris_isle", sahte_giris)
-    monkeypatch.setattr("src.api.web.kullanici_getir", sahte_kullanici)
-    monkeypatch.setattr("src.api.web.analistin_olay_detayini_getir", sahte_detay)
     monkeypatch.setattr("src.api.web.incelemeye_basla", sahte_basla)
-    monkeypatch.setattr("src.api.web.analistin_olaylarini_getir", lambda url, kimlik, limit=50: [])
-    monkeypatch.setattr("src.api.web.son_olaylari_getir", lambda url: [])
     return durum
-
-
-def uygulama_yap(**ekstra):
-    ayar = {"API_KEY": API_ANAHTARI, "DATABASE_URL": DB_ADRESI, "SECRET_KEY": SECRET_KEY,
-            "SESSION_COOKIE_SECURE": False}   # test istemcisi düz HTTP kullanır
-    ayar.update(ekstra)
-    return create_app(ayar)
-
-
-@pytest.fixture
-def istemci(sistem):
-    return uygulama_yap().test_client()
-
-
-CSRF_DESENI = r'name="csrf_token" value="([0-9a-f]{64})"'
-
-
-def csrf_al(istemci):
-    return re.search(CSRF_DESENI, istemci.get("/giris").get_data(as_text=True)).group(1)
-
-
-def giris_yap(istemci, kullanici_adi):
-    return istemci.post("/giris", data={"kullanici_adi": kullanici_adi, "parola": PAROLALAR[kullanici_adi],
-                                        "csrf_token": csrf_al(istemci)})
-
-
-def sayfa_tokeni(istemci, adres="/analist/olay/5"):
-    """Giriş yapmış oturumun CSRF token'ını sayfadaki formdan okur (tarayıcının yaptığı gibi)."""
-    return re.search(CSRF_DESENI, istemci.get(adres).get_data(as_text=True)).group(1)
 
 
 def basla(istemci, hedef_olay=5, token="__sayfadan__", **form):
@@ -188,7 +111,7 @@ def test_atandi_durumunda_incelemeye_basla_butonu_gosterilir(istemci, sistem, ba
     form = form_alanlari(govde)
     assert form == {"action": "/analist/olay/5/incelemeye-basla", "method": "post",
                     "inputlar": ["csrf_token"], "dugmeler": [BASLA_YAZISI]}
-    assert govde.count("<form") == 2 and govde.count("<button") == 2     # çıkış formu + bu form
+    assert sayim(govde, "<form") == 2 and sayim(govde, "<button") == 2     # çıkış formu + bu form
 
 
 def test_form_yalnizca_csrf_alani_tasir_kullanici_kimligi_yok(istemci, sistem, bayrak_acik):
@@ -217,7 +140,7 @@ def test_atandi_disindaki_durumlarda_buton_ve_form_yok(istemci, sistem, bayrak_a
     giris_yap(istemci, "analist1")
     govde = istemci.get("/analist/olay/5").get_data(as_text=True)
     assert form_alanlari(govde) is None and BASLA_YAZISI not in govde
-    assert govde.count("<form") == 1 and govde.count("<button") == 1       # yalnızca gezinme çubuğundaki çıkış
+    assert sayim(govde, "<form") == 1 and sayim(govde, "<button") == 1       # yalnızca gezinme çubuğundaki çıkış
     assert "incelemeye-basla" not in govde
 
 
@@ -233,7 +156,7 @@ def test_inceleniyor_sayfasinda_baslat_formu_yok_kapat_yalniz_inceleniyorda(iste
     for durum in ("atandi", "inceleniyor"):
         sistem.olaylar = [ornek_olay(durum=durum)]
         govde = istemci.get("/analist/olay/5").get_data(as_text=True)
-        assert re.findall(r'action="([^"]*)"', govde) == (
+        assert eylemler(govde) == (
             ["/cikis", "/analist/olay/5/incelemeye-basla"] if durum == "atandi"
             else ["/cikis", "/analist/olay/5/not-ekle", "/analist/olay/5/kapat"])
         assert ("incelemeye-basla" in govde) == (durum == "atandi") and (BASLA_YAZISI in govde) == (durum == "atandi")

@@ -1,30 +1,46 @@
 <!doctype html>
-<html lang="tr">
+<html lang="{{ dil }}">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>{% block baslik %}Giriş{% endblock %} · Olay Yönetimi</title>
+  <title>{% block baslik %}{{ t("Giriş") }}{% endblock %} · {{ t("Olay Yönetimi") }}</title>
   <link rel="stylesheet" href="{{ url_for('static', filename='vendor/bootstrap/css/bootstrap.min.css') }}">
 </head>
+{% macro dil_secici(koyu) %}
+  <form method="post" action="{{ url_for('web.dil_degistir') }}" class="d-inline-flex align-items-center gap-1 m-0" aria-label="{{ t('Dil') }}">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+    <input type="hidden" name="donus" value="{{ request.path }}">
+    <button type="submit" name="dil" value="tr" class="btn btn-sm {% if koyu %}{{ 'btn-light' if dil == 'tr' else 'btn-outline-light' }}{% else %}{{ 'btn-secondary' if dil == 'tr' else 'btn-outline-secondary' }}{% endif %}"{% if dil == 'tr' %} aria-current="true"{% endif %}>TR</button>
+    <button type="submit" name="dil" value="en" class="btn btn-sm {% if koyu %}{{ 'btn-light' if dil == 'en' else 'btn-outline-light' }}{% else %}{{ 'btn-secondary' if dil == 'en' else 'btn-outline-secondary' }}{% endif %}"{% if dil == 'en' %} aria-current="true"{% endif %}>EN</button>
+  </form>
+  {% endmacro %}
 <body class="bg-body-tertiary">
   {% if kullanici %}
   <nav class="navbar bg-dark" data-bs-theme="dark">
     <div class="container">
-      <span class="navbar-brand mb-0 h1">Güvenlik Duvarı Olay Yönetimi</span>
+      <span class="navbar-brand mb-0 h1">{{ t("Güvenlik Duvarı Olay Yönetimi") }}</span>
       <div class="d-flex align-items-center gap-3">
         <span class="navbar-text">
           {{ kullanici.kullanici_adi }}
-          <span class="badge text-bg-secondary">{{ "Yönetici" if kullanici.yetki == 1 else "Analist" }}</span>
+          <span class="badge text-bg-secondary">{{ t("Yönetici") if kullanici.yetki == 1 else t("Analist") }}</span>
         </span>
+        {{ dil_secici(true) }}
         <form method="post" action="{{ url_for('web.cikis') }}" class="m-0">
           <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-          <button type="submit" class="btn btn-outline-light btn-sm">Çıkış yap</button>
+          <button type="submit" class="btn btn-outline-light btn-sm">{{ t("Çıkış yap") }}</button>
         </form>
       </div>
     </div>
   </nav>
+  {% else %}
+  {% block dil_cubugu %}<div class="container pt-3 text-end">{{ dil_secici(false) }}</div>{% endblock %}
   {% endif %}
   <main class="container py-5">
+    {% with bildirimler = get_flashed_messages() %}
+    {% if bildirimler %}
+    <div class="alert alert-success" role="status">{% for bildirim in bildirimler %}{{ cevir(bildirim) }}{% if not loop.last %}<br>{% endif %}{% endfor %}</div>
+    {% endif %}
+    {% endwith %}
     {% block icerik %}{% endblock %}
   </main>
 </body>

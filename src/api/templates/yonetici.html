@@ -1,61 +1,70 @@
 
-{% extends "temel.html" %}
-{% block baslik %}Yönetici Paneli{% endblock %}
-
-{% block icerik %}
-{# Durum etiketleri analist.html ve olay_detay.html ile aynı eşlemedir. #}
 {% set durum_etiketleri = {"beklemede": "Beklemede", "atandi": "Atandı", "inceleniyor": "İnceleniyor", "kapatildi": "Kapatıldı"} %}
 {% set durum_renkleri = {"atandi": "text-bg-primary", "inceleniyor": "text-bg-warning", "kapatildi": "text-bg-success"} %}
+{% extends "temel.html" %}
+{% block baslik %}{{ t("Yönetici Paneli") }}{% endblock %}
+
+{% block icerik %}
 <div class="card shadow-sm mb-4">
     <div class="card-body p-4">
-        <h1 class="h3">Yönetici Paneli</h1>
+        <h1 class="h3">{{ t("Yönetici Paneli") }}</h1>
 
         <p>
-            Hoş geldiniz,
+            {{ t("Hoş geldiniz,") }}
             <strong>{{ kullanici.kullanici_adi }}</strong>.
         </p>
 
         <p>
-            Bu panel, sistemin yönetim işlemlerini
+            {% if dil == "en" %}This panel is for performing system administration tasks and tracking security incidents.{% else %}Bu panel, sistemin yönetim işlemlerini
             gerçekleştirmek ve güvenlik olaylarını
-            takip etmek amacıyla hazırlanmıştır.
+            takip etmek amacıyla hazırlanmıştır.{% endif %}
         </p>
 
-        <h2 class="h5">Planlanan İşlemler</h2>
+        <h2 class="h5">{{ t("Planlanan İşlemler") }}</h2>
 
         <ul>
-            <li>Kullanıcı hesaplarını yönetme</li>
-            <li>Kayıtlı cihazları görüntüleme</li>
+            <li>{{ t("Kullanıcı hesaplarını yönetme") }}</li>
+            <li>{{ t("Kayıtlı cihazları görüntüleme") }}</li>
             {% if not olay_durumu_gorunur %}
-            <li>Olay durumunu takip etme</li>
+            <li>{{ t("Olay durumunu takip etme") }}</li>
             {% endif %}
         </ul>
 
         <p class="mb-0">
             <small>
                 {% if olay_durumu_gorunur %}
-                Kullanıcı yönetimi ve cihaz listesi henüz geliştirme
+                {% if dil == "en" %}User management and the device list are still under development. Incident status and assigned analyst can be followed in the table below; the table is view-only.{% else %}Kullanıcı yönetimi ve cihaz listesi henüz geliştirme
                 aşamasındadır. Olay durumu ve atanan analist aşağıdaki
-                tabloda izlenebilir; tablo yalnızca görüntüleme içindir.
+                tabloda izlenebilir; tablo yalnızca görüntüleme içindir.{% endif %}
                 {% else %}
-                Kullanıcı yönetimi, cihaz listesi ve
+                {% if dil == "en" %}User management, the device list and incident status tracking are still under development.{% else %}Kullanıcı yönetimi, cihaz listesi ve
                 olay durum takibi henüz geliştirme
-                aşamasındadır.
+                aşamasındadır.{% endif %}
                 {% endif %}
             </small>
         </p>
     </div>
 </div>
 
+{% if olay_durumu_gorunur %}
+<div class="card shadow-sm mb-4">
+    <div class="card-body p-4">
+        <h2 class="h5">{{ t("Yönetim") }}</h2>
+        <a class="btn btn-primary btn-sm" href="{{ url_for('web.analist_yonetimi') }}">{{ t("Analist Yönetimi") }}</a>
+        <a class="btn btn-outline-primary btn-sm" href="{{ url_for('web.yeniden_atama_listesi') }}">{{ t("Olay Yeniden Atama") }}</a>
+    </div>
+</div>
+{% endif %}
+
 <div class="card shadow-sm">
     <div class="card-body p-4">
-        <h2 class="h5">Son Güvenlik Olayları</h2>
+        <h2 class="h5">{{ t("Son Güvenlik Olayları") }}</h2>
 
         <p class="text-body-secondary small">
-            Veritabanındaki en güncel 50 olay, son görülme zamanına göre.
-            Güncel listeyi görmek için sayfayı yenileyin.
+            {% if dil == "en" %}The 50 most recent incidents in the database, by last seen time. Reload the page to see the current list.{% else %}Veritabanındaki en güncel 50 olay, son görülme zamanına göre.
+            Güncel listeyi görmek için sayfayı yenileyin.{% endif %}
             {% if not olay_durumu_gorunur %}
-            Durum ve atanan analist sütunları, analist olay özelliği kapalı olduğu için gösterilmiyor.
+            {% if dil == "en" %}The status and assigned analyst columns are hidden because the analyst incident feature is turned off.{% else %}Durum ve atanan analist sütunları, analist olay özelliği kapalı olduğu için gösterilmiyor.{% endif %}
             {% endif %}
         </p>
 
@@ -64,17 +73,17 @@
             <table class="table table-striped table-sm align-middle mb-0">
                 <thead>
                     <tr>
-                        <th scope="col">Olay ID</th>
-                        <th scope="col">Olay türü</th>
-                        <th scope="col">Kaynak IP</th>
-                        <th scope="col">Hedef IP</th>
-                        <th scope="col">Cihaz</th>
+                        <th scope="col">{{ t("Olay ID") }}</th>
+                        <th scope="col">{{ t("Olay türü") }}</th>
+                        <th scope="col">{{ t("Kaynak IP") }}</th>
+                        <th scope="col">{{ t("Hedef IP") }}</th>
+                        <th scope="col">{{ t("Cihaz") }}</th>
                         {% if olay_durumu_gorunur %}
-                        <th scope="col">Durum</th>
-                        <th scope="col">Atanan analist</th>
+                        <th scope="col">{{ t("Durum") }}</th>
+                        <th scope="col">{{ t("Atanan analist") }}</th>
                         {% endif %}
-                        <th scope="col">Son görülme (UTC+03:00)</th>
-                        <th scope="col">Tekrar sayısı</th>
+                        <th scope="col">{{ t("Son görülme (UTC+03:00)") }}</th>
+                        <th scope="col">{{ t("Tekrar sayısı") }}</th>
                     </tr>
                 </thead>
                 <tbody>
@@ -86,8 +95,8 @@
                         <td>{{ olay.hedef_ip or "-" }}</td>
                         <td>{{ olay.cihaz_adi }}</td>
                         {% if olay_durumu_gorunur %}
-                        <td><span class="badge {{ durum_renkleri.get(olay.durum, 'text-bg-secondary') }}">{{ durum_etiketleri.get(olay.durum, olay.durum) }}</span></td>
-                        <td>{% if olay.atanan_kullanici %}{{ olay.atanan_kullanici }}{% else %}<span class="text-body-secondary">Atanmadı</span>{% endif %}</td>
+                        <td><span class="badge {{ durum_renkleri.get(olay.durum, 'text-bg-secondary') }}">{{ cevir(durum_etiketleri.get(olay.durum, olay.durum)) }}</span></td>
+                        <td>{% if olay.atanan_kullanici %}{{ olay.atanan_kullanici }}{% else %}<span class="text-body-secondary">{{ t("Atanmadı") }}</span>{% endif %}</td>
                         {% endif %}
                         <td>{{ olay.son_gorulme | zaman }}</td>
                         <td>{{ olay.tekrar_sayisi }}</td>
@@ -97,7 +106,7 @@
             </table>
         </div>
         {% else %}
-        <p class="mb-0">Henüz kayıtlı güvenlik olayı yok.</p>
+        <p class="mb-0">{{ t("Henüz kayıtlı güvenlik olayı yok.") }}</p>
         {% endif %}
     </div>
 </div>

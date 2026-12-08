@@ -22,45 +22,27 @@ from datetime import datetime, timedelta, timezone
 import psycopg
 import pytest
 
+from tests.dil_yardimcisi import eylemler, sayim
+from tests.analist_yardimcisi import (  # noqa: F401  (fixture'lar ve yardımcılar bu modülden kullanılır)
+    API_ANAHTARI, CSRF_DESENI, DB_ADRESI, PAROLALAR, SCRIPT, SCRIPT_KACIS, SECRET_KEY, SIR, ZAMAN,
+    bayrak_acik, csrf_al, giris_yap, istemci, ortam_temiz, sahte_sistem_kur, sayfa_tokeni, uygulama_yap,
+)
+from tests.analist_yardimcisi import ornek_olay as _ortak_ornek_olay
+
 import src.api.inceleme as inceleme
 from src.api.app import create_app
 from src.api.inceleme import ACIKLAMA_AZAMI, OlayIslemHatasi
 
-API_ANAHTARI = "test-api-anahtari"
-DB_ADRESI = "postgresql://kullanici:cok-gizli-sifre@localhost/test"
-SECRET_KEY = "x" * 40
-SIR = f"connection failed {DB_ADRESI} cok-gizli-sifre"
-PAROLALAR = {"yonetici1": "yonetici-parolasi-1", "analist1": "analist-parolasi-1", "analist2": "analist-parolasi-2"}
-ZAMAN = datetime(2026, 11, 24, 10, 58, 18, tzinfo=timezone.utc)
-SCRIPT = "<script>alert(1)</script>"
-SCRIPT_KACIS = "&lt;script&gt;alert(1)&lt;/script&gt;"
 NOT_YAZISI = "Not Ekle"
 BASLA_YAZISI = "İncelemeye Başla"
 NOT = "Kaynak IP firewall kayıtlarında da görüldü; engelleme önerilecek."
-
-
-@pytest.fixture(autouse=True)
-def ortam_temiz(monkeypatch):
-    """Her test özellik bayrakları KAPALI başlar (gerçek ortam değişkeni testi etkilemesin)."""
-    monkeypatch.delenv("ANALYST_EVENTS_ENABLED", raising=False)
-    monkeypatch.delenv("AUTO_ASSIGN_ENABLED", raising=False)
-
-
-@pytest.fixture
-def bayrak_acik(monkeypatch):
-    monkeypatch.setenv("ANALYST_EVENTS_ENABLED", "true")
 
 
 # ======================================================================
 # Sahte katman: kullanıcı tablosu, olaylar ve inceleme.not_ekle'nin davranışını taklit eden not_ekle
 # ======================================================================
 
-def ornek_olay(id=5, atanan_id=2, durum="inceleniyor", hareketler=(), **alan):
-    olay = {"id": id, "olay_turu": "port_scan", "kaynak_ip": "203.0.113.5", "hedef_ip": "10.0.0.2",
-            "cihaz_adi": "demo-fw-01", "durum": durum, "tekrar_sayisi": 3,
-            "ilk_gorulme": ZAMAN, "son_gorulme": ZAMAN, "olay_zamani": ZAMAN}
-    olay.update(alan)
-    return {"olay": olay, "atanan_id": atanan_id, "hareketler": list(hareketler)}
+ornek_olay = _ortak_ornek_olay
 
 
 @pytest.fixture
@@ -70,35 +52,9 @@ def sistem(monkeypatch):
     Sahte not_ekle: açıklama doğrulamasını GERÇEK inceleme.girdiyi_dogrula ile yapar (kurallar kopyalanmaz), sonra
     gerçeğin hata kodlarını (olay_bulunamadi / gecersiz_durum) taklit eder ve notu olayın geçmişine ekler.
     """
-    durum = type("Durum", (), {})()
-    durum.tablo = {
-        1: {"id": 1, "kullanici_adi": "yonetici1", "yetki": 1},
-        2: {"id": 2, "kullanici_adi": "analist1", "yetki": 0},
-        3: {"id": 3, "kullanici_adi": "analist2", "yetki": 0},
-    }
-    durum.olaylar = []
+    durum = sahte_sistem_kur(monkeypatch)
     durum.not_cagrilari = []        # (args, kwargs)
-    durum.kullanici_cagrilari = []
     durum.not_hatasi = None         # doluysa not_ekle bunu fırlatır
-
-    def sahte_giris(database_url, kullanici_adi, parola):
-        for k in durum.tablo.values():
-            if k["kullanici_adi"] == kullanici_adi and PAROLALAR.get(kullanici_adi) == parola:
-                return dict(k)
-        return None
-
-    def sahte_kullanici(url, kimlik):
-        durum.kullanici_cagrilari.append(kimlik)
-        return dict(durum.tablo[kimlik]) if kimlik in durum.tablo else None
-
-    def bul(olay_id):
-        return next((o for o in durum.olaylar if o["olay"]["id"] == olay_id), None)
-
-    def sahte_detay(database_url, analist_id, olay_id, **ayar):
-        o = bul(olay_id)
-        if o is None or o["atanan_id"] != analist_id:
-            return None
-        return {"olay": dict(o["olay"]), "hareketler": list(o["hareketler"]), "hareketler_kisaltildi": False}
 
     def sahte_not_ekle(*args, **kwargs):
         durum.not_cagrilari.append((args, kwargs))
@@ -106,7 +62,7 @@ def sistem(monkeypatch):
             raise durum.not_hatasi
         database_url, olay_id, kullanici_id, aciklama = args
         temiz = inceleme.girdiyi_dogrula("not_eklendi", olay_id, kullanici_id, aciklama)   # gerçek doğrulama
-        o = bul(olay_id)
+        o = durum.bul(olay_id)
         if o is None or o["atanan_id"] != kullanici_id:
             raise OlayIslemHatasi("olay_bulunamadi", "Olay bulunamadı.")
         if o["olay"]["durum"] != "inceleniyor":
@@ -116,42 +72,8 @@ def sistem(monkeypatch):
         return {"hareket_id": 1, "olay_id": olay_id, "islem_turu": "not_eklendi",
                 "durum": "inceleniyor", "olusturulma": ZAMAN}
 
-    monkeypatch.setattr("src.api.web.giris_isle", sahte_giris)
-    monkeypatch.setattr("src.api.web.kullanici_getir", sahte_kullanici)
-    monkeypatch.setattr("src.api.web.analistin_olay_detayini_getir", sahte_detay)
     monkeypatch.setattr("src.api.web.not_ekle", sahte_not_ekle)
-    monkeypatch.setattr("src.api.web.analistin_olaylarini_getir", lambda url, kimlik, limit=50: [])
-    monkeypatch.setattr("src.api.web.son_olaylari_getir", lambda url: [])
     return durum
-
-
-def uygulama_yap(**ekstra):
-    ayar = {"API_KEY": API_ANAHTARI, "DATABASE_URL": DB_ADRESI, "SECRET_KEY": SECRET_KEY,
-            "SESSION_COOKIE_SECURE": False}   # test istemcisi düz HTTP kullanır
-    ayar.update(ekstra)
-    return create_app(ayar)
-
-
-@pytest.fixture
-def istemci(sistem):
-    return uygulama_yap().test_client()
-
-
-CSRF_DESENI = r'name="csrf_token" value="([0-9a-f]{64})"'
-
-
-def csrf_al(istemci):
-    return re.search(CSRF_DESENI, istemci.get("/giris").get_data(as_text=True)).group(1)
-
-
-def giris_yap(istemci, kullanici_adi):
-    return istemci.post("/giris", data={"kullanici_adi": kullanici_adi, "parola": PAROLALAR[kullanici_adi],
-                                        "csrf_token": csrf_al(istemci)})
-
-
-def sayfa_tokeni(istemci, adres="/analist/olay/5"):
-    """Giriş yapmış oturumun CSRF token'ını sayfadaki formdan okur (tarayıcının yaptığı gibi)."""
-    return re.search(CSRF_DESENI, istemci.get(adres).get_data(as_text=True)).group(1)
 
 
 def not_gonder(istemci, hedef_olay=5, aciklama=NOT, token="__sayfadan__", **form):
@@ -202,8 +124,8 @@ def test_inceleniyor_durumunda_not_formu_gosterilir(istemci, sistem, bayrak_acik
     assert form["action"] == "/analist/olay/5/not-ekle" and form["method"] == "post"
     assert form["dugmeler"] == [NOT_YAZISI]
     # Sayfada üç form: çıkış, Not Ekle ve Olayı Kapat (kapatma formu tests/test_analist_olay_kapat.py'de sınanır).
-    assert re.findall(r'action="([^"]*)"', govde) == ["/cikis", "/analist/olay/5/not-ekle", "/analist/olay/5/kapat"]
-    assert govde.count("<form") == 3 and govde.count("<button") == 3
+    assert eylemler(govde) == ["/cikis", "/analist/olay/5/not-ekle", "/analist/olay/5/kapat"]
+    assert sayim(govde, "<form") == 3 and sayim(govde, "<button") == 3
     assert govde.count("<textarea") == 2
 
 
@@ -255,7 +177,7 @@ def test_inceleniyor_disindaki_durumlarda_not_formu_yok(istemci, sistem, bayrak_
     govde = detay_govdesi(istemci)
     assert not_formu(govde) is None and "<textarea" not in govde and NOT_YAZISI not in govde
     assert "not-ekle" not in govde
-    assert govde.count("<form") == (2 if durum == "atandi" else 1)           # atandi: İncelemeye Başla formu var
+    assert sayim(govde, "<form") == (2 if durum == "atandi" else 1)           # atandi: İncelemeye Başla formu var
 
 
 def test_inceleniyor_sayfasinda_baslat_formu_yok(istemci, sistem, bayrak_acik):

@@ -1,44 +1,44 @@
 {% extends "temel.html" %}
-{% block baslik %}Olay #{{ olay.id }}{% endblock %}
+{% set durum_etiketleri = {"beklemede": "Beklemede", "atandi": "Atandı", "inceleniyor": "İnceleniyor", "kapatildi": "Kapatıldı"} %}
+{% set durum_renkleri = {"atandi": "text-bg-primary", "inceleniyor": "text-bg-warning", "kapatildi": "text-bg-success"} %}
+{% block baslik %}{{ t("Olay") }} #{{ olay.id }}{% endblock %}
 
 {% block icerik %}
 {# Sayfa GET ile yalnızca okur; işlem formları duruma göre çıkar (atandi: İncelemeye Başla, inceleniyor: Not Ekle) ve POST rotalarına gider. Tüm değerler Jinja'nın otomatik kaçışından geçer; kaçışı kapatan hiçbir filtre kullanılmaz. #}
-{% set durum_etiketleri = {"beklemede": "Beklemede", "atandi": "Atandı", "inceleniyor": "İnceleniyor", "kapatildi": "Kapatıldı"} %}
-{% set durum_renkleri = {"atandi": "text-bg-primary", "inceleniyor": "text-bg-warning", "kapatildi": "text-bg-success"} %}
-{% set islem_etiketleri = {"incelemeye_baslandi": "İncelemeye başlandı", "not_eklendi": "Not eklendi", "kapatildi": "Olay kapatıldı"} %}
+{% set islem_etiketleri = {"incelemeye_baslandi": "İncelemeye başlandı", "not_eklendi": "Not eklendi", "kapatildi": "Olay kapatıldı", "yeniden_atandi": "Yeniden atandı", "yeniden_acildi": "Yeniden açıldı"} %}
 
-<p class="mb-3"><a href="{{ url_for('web.analist') }}" class="link-secondary">← Atanan olaylarıma dön</a></p>
+<p class="mb-3"><a href="{{ url_for('web.analist') }}" class="link-secondary">{{ t("← Atanan olaylarıma dön") }}</a></p>
 
 <div class="card shadow-sm mb-4">
     <div class="card-body p-4">
-        <h1 class="h3 mb-3">Olay #{{ olay.id }}</h1>
+        <h1 class="h3 mb-3">{{ t("Olay") }} #{{ olay.id }}</h1>
 
         <dl class="row mb-3">
-            <dt class="col-sm-4 col-lg-3">Olay türü</dt>
+            <dt class="col-sm-4 col-lg-3">{{ t("Olay türü") }}</dt>
             <dd class="col-sm-8 col-lg-9">{{ olay.olay_turu }}</dd>
 
-            <dt class="col-sm-4 col-lg-3">Durum</dt>
-            <dd class="col-sm-8 col-lg-9"><span class="badge {{ durum_renkleri.get(olay.durum, 'text-bg-secondary') }}">{{ durum_etiketleri.get(olay.durum, olay.durum) }}</span></dd>
+            <dt class="col-sm-4 col-lg-3">{{ t("Durum") }}</dt>
+            <dd class="col-sm-8 col-lg-9"><span class="badge {{ durum_renkleri.get(olay.durum, 'text-bg-secondary') }}">{{ cevir(durum_etiketleri.get(olay.durum, olay.durum)) }}</span></dd>
 
-            <dt class="col-sm-4 col-lg-3">Cihaz</dt>
+            <dt class="col-sm-4 col-lg-3">{{ t("Cihaz") }}</dt>
             <dd class="col-sm-8 col-lg-9">{{ olay.cihaz_adi }}</dd>
 
-            <dt class="col-sm-4 col-lg-3">Kaynak IP</dt>
+            <dt class="col-sm-4 col-lg-3">{{ t("Kaynak IP") }}</dt>
             <dd class="col-sm-8 col-lg-9">{{ olay.kaynak_ip }}</dd>
 
-            <dt class="col-sm-4 col-lg-3">Hedef IP</dt>
+            <dt class="col-sm-4 col-lg-3">{{ t("Hedef IP") }}</dt>
             <dd class="col-sm-8 col-lg-9">{{ olay.hedef_ip or "-" }}</dd>
 
-            <dt class="col-sm-4 col-lg-3">Tekrar sayısı</dt>
+            <dt class="col-sm-4 col-lg-3">{{ t("Tekrar sayısı") }}</dt>
             <dd class="col-sm-8 col-lg-9">{{ olay.tekrar_sayisi }}</dd>
 
-            <dt class="col-sm-4 col-lg-3">İlk görülme</dt>
+            <dt class="col-sm-4 col-lg-3">{{ t("İlk görülme") }}</dt>
             <dd class="col-sm-8 col-lg-9">{{ olay.ilk_gorulme | zaman }}</dd>
 
-            <dt class="col-sm-4 col-lg-3">Son görülme</dt>
+            <dt class="col-sm-4 col-lg-3">{{ t("Son görülme") }}</dt>
             <dd class="col-sm-8 col-lg-9">{{ olay.son_gorulme | zaman }}</dd>
 
-            <dt class="col-sm-4 col-lg-3">İlk alarm zamanı</dt>
+            <dt class="col-sm-4 col-lg-3">{{ t("İlk alarm zamanı") }}</dt>
             <dd class="col-sm-8 col-lg-9">{{ olay.olay_zamani | zaman }}</dd>
         </dl>
 
@@ -46,7 +46,7 @@
         {# Tek işlem: POST + CSRF. Formda kullanıcı kimliği yok; işlemi yapan kullanıcı oturumdan belirlenir. #}
         <form method="post" action="{{ url_for('web.analist_incelemeye_basla', olay_id=olay.id) }}" class="mb-3">
             <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-            <button type="submit" class="btn btn-primary">İncelemeye Başla</button>
+            <button type="submit" class="btn btn-primary">{{ t("İncelemeye Başla") }}</button>
         </form>
         {% endif %}
 
@@ -55,11 +55,11 @@
         <form method="post" action="{{ url_for('web.analist_not_ekle', olay_id=olay.id) }}" class="mb-3">
             <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
             <div class="mb-2">
-                <label for="not-aciklama" class="form-label fw-semibold">Not</label>
+                <label for="not-aciklama" class="form-label fw-semibold">{{ t("Not") }}</label>
                 <textarea id="not-aciklama" name="aciklama" class="form-control" rows="4" maxlength="{{ not_azami }}" required aria-describedby="not-yardim"></textarea>
-                <div id="not-yardim" class="form-text">En fazla {{ not_azami }} karakter. Notunuz olay geçmişine kaydedilir.</div>
+                <div id="not-yardim" class="form-text">{% if dil == "en" %}At most {{ not_azami }} characters. Your note is saved to the incident history.{% else %}En fazla {{ not_azami }} karakter. Notunuz olay geçmişine kaydedilir.{% endif %}</div>
             </div>
-            <button type="submit" class="btn btn-primary">Not Ekle</button>
+            <button type="submit" class="btn btn-primary">{{ t("Not Ekle") }}</button>
         </form>
         {% endif %}
 
@@ -69,26 +69,26 @@
         <form method="post" action="{{ url_for('web.analist_olay_kapat', olay_id=olay.id) }}" class="mb-3">
             <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
             <div class="mb-2">
-                <label for="kapanis-aciklama" class="form-label fw-semibold">Kapanış gerekçesi</label>
+                <label for="kapanis-aciklama" class="form-label fw-semibold">{{ t("Kapanış gerekçesi") }}</label>
                 <textarea id="kapanis-aciklama" name="aciklama" class="form-control" rows="3" maxlength="{{ not_azami }}" required aria-describedby="kapanis-yardim"></textarea>
-                <div id="kapanis-yardim" class="form-text">Zorunludur, en fazla {{ not_azami }} karakter. Olay kapatıldıktan sonra üzerinde yeni işlem yapılamaz.</div>
+                <div id="kapanis-yardim" class="form-text">{% if dil == "en" %}Required, at most {{ not_azami }} characters. No further action can be taken on the incident once it is closed.{% else %}Zorunludur, en fazla {{ not_azami }} karakter. Olay kapatıldıktan sonra üzerinde yeni işlem yapılamaz.{% endif %}</div>
             </div>
-            <button type="submit" class="btn btn-danger">Olayı Kapat</button>
+            <button type="submit" class="btn btn-danger">{{ t("Olayı Kapat") }}</button>
         </form>
         {% endif %}
 
         <p class="text-body-secondary small mb-0">
-            Zamanlar UTC+03:00 saatiyle gösterilir.
+            {{ t("Zamanlar UTC+03:00 saatiyle gösterilir.") }}
             {% if olay.durum == "atandi" %}
-            İncelemeye başladığınızda olay "İnceleniyor" durumuna geçer ve işlem geçmişe kaydedilir.
-            Not ekleme ve olayı kapatma, inceleme başladıktan sonra yapılabilir.
+            {% if dil == "en" %}When you start the review the incident moves to "Under review" and the action is saved to the history. Adding notes and closing the incident are possible after the review has started.{% else %}İncelemeye başladığınızda olay "İnceleniyor" durumuna geçer ve işlem geçmişe kaydedilir.
+            Not ekleme ve olayı kapatma, inceleme başladıktan sonra yapılabilir.{% endif %}
             {% elif olay.durum == "inceleniyor" %}
-            Notlar olay geçmişine eklenir ve olayın durumunu değiştirmez. Olayı kapattığınızda durumu "Kapatıldı" olur
-            ve kapanış gerekçeniz işlem geçmişine kaydedilir.
+            {% if dil == "en" %}Notes are added to the incident history and do not change its status. When you close the incident its status becomes "Closed" and your closing reason is saved to the history.{% else %}Notlar olay geçmişine eklenir ve olayın durumunu değiştirmez. Olayı kapattığınızda durumu "Kapatıldı" olur
+            ve kapanış gerekçeniz işlem geçmişine kaydedilir.{% endif %}
             {% elif olay.durum == "kapatildi" %}
-            Bu olay kapatıldı; ekran salt okunurdur. Olay üzerinde yeni işlem yapılamaz.
+            {% if dil == "en" %}This incident is closed; the screen is read-only. No further action can be taken on the incident.{% else %}Bu olay kapatıldı; ekran salt okunurdur. Olay üzerinde yeni işlem yapılamaz.{% endif %}
             {% else %}
-            Bu ekran salt okunurdur.
+            {{ t("Bu ekran salt okunurdur.") }}
             {% endif %}
         </p>
     </div>
@@ -96,14 +96,14 @@
 
 <div class="card shadow-sm">
     <div class="card-body p-4">
-        <h2 class="h5">Olay Geçmişi</h2>
+        <h2 class="h5">{{ t("Olay Geçmişi") }}</h2>
 
         {% if hareketler %}
-        <p class="text-body-secondary small">İşlemler eskiden yeniye doğru sıralanır.</p>
+        <p class="text-body-secondary small">{{ t("İşlemler eskiden yeniye doğru sıralanır.") }}</p>
 
         {% if hareketler_kisaltildi %}
         <div class="alert alert-warning small" role="alert">
-            Geçmiş çok uzun olduğu için yalnızca en eski {{ gecmis_limiti }} kayıt gösteriliyor.
+            {% if dil == "en" %}The history is very long, so only the oldest {{ gecmis_limiti }} records are shown.{% else %}Geçmiş çok uzun olduğu için yalnızca en eski {{ gecmis_limiti }} kayıt gösteriliyor.{% endif %}
         </div>
         {% endif %}
 
@@ -111,11 +111,11 @@
             <table class="table table-striped table-sm align-middle mb-0">
                 <thead>
                     <tr>
-                        <th scope="col">Sıra</th>
-                        <th scope="col">Zaman (UTC+03:00)</th>
-                        <th scope="col">İşlem</th>
-                        <th scope="col">Kullanıcı</th>
-                        <th scope="col">Açıklama</th>
+                        <th scope="col">{{ t("Sıra") }}</th>
+                        <th scope="col">{{ t("Zaman (UTC+03:00)") }}</th>
+                        <th scope="col">{{ t("İşlem") }}</th>
+                        <th scope="col">{{ t("Kullanıcı") }}</th>
+                        <th scope="col">{{ t("Açıklama") }}</th>
                     </tr>
                 </thead>
                 <tbody>
@@ -123,17 +123,17 @@
                     <tr>
                         <td>{{ loop.index }}</td>
                         <td>{{ hareket.olusturulma | zaman }}</td>
-                        <td>{{ islem_etiketleri.get(hareket.islem_turu, hareket.islem_turu) }}</td>
-                        <td>{{ hareket.kullanici_adi }}</td>
+                        <td>{{ cevir(islem_etiketleri.get(hareket.islem_turu, hareket.islem_turu)) }}</td>
+                        <td>{% if hareket.kullanici_adi %}{{ hareket.kullanici_adi }}{% else %}{{ t("Sistem") }}{% endif %}</td>
                         {# Satır sonları <br> olur; <br> şablonun kendisindendir, her satırın metni ayrı ayrı kaçışlanır. #}
-                        <td><div class="text-break">{% if hareket.aciklama %}{% for satir in hareket.aciklama.splitlines() %}{{ satir }}{% if not loop.last %}<br>{% endif %}{% endfor %}{% else %}-{% endif %}</div></td>
+                        <td><div class="text-break">{% if hareket.aciklama %}{% for satir in hareket.aciklama.splitlines() %}{{ cevir(satir) if hareket.islem_turu == "yeniden_acildi" else satir }}{% if not loop.last %}<br>{% endif %}{% endfor %}{% else %}-{% endif %}</div></td>
                     </tr>
                     {% endfor %}
                 </tbody>
             </table>
         </div>
         {% else %}
-        <p class="mb-0">Bu olay için henüz kayıtlı işlem yok.</p>
+        <p class="mb-0">{{ t("Bu olay için henüz kayıtlı işlem yok.") }}</p>
         {% endif %}
     </div>
 </div>

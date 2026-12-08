@@ -1,0 +1,57 @@
+{% extends "temel.html" %}
+{% set durum_etiketleri = {"atandi": "Atandı", "inceleniyor": "İnceleniyor"} %}
+{% block baslik %}{{ t("Olay Yeniden Atama") }}{% endblock %}
+
+{% block icerik %}
+{% set oncelik_etiketleri = {"dusuk": "Düşük", "orta": "Orta", "yuksek": "Yüksek", "kritik": "Kritik"} %}
+{% set oncelik_renkleri = {"dusuk": "text-bg-secondary", "orta": "text-bg-info", "yuksek": "text-bg-warning", "kritik": "text-bg-danger"} %}
+<p><a href="{{ url_for('web.yonetici') }}">&larr; {{ t("Yönetici Paneli") }}</a></p>
+<div class="card shadow-sm">
+    <div class="card-body p-4">
+        <h1 class="h4">{{ t("Olay Yeniden Atama") }}</h1>
+        <p class="text-body-secondary small">
+            {% if dil == "en" %}Only assigned, non-closed incidents are listed; high-priority incidents come first
+            (priority = device criticality + repeat count). The new analyst must be active, an expert in the incident type
+            and have fewer than 5 open incidents. After reassignment the incident returns to "Assigned".{% else %}Yalnızca atanmış ve kapatılmamış olaylar listelenir; önce yüksek öncelikli olaylar gelir
+            (öncelik = cihaz kritikliği + tekrar sayısı). Yeni analist aktif, olay türünde uzman ve
+            5 açık olayın altında olmalıdır. Olay yeniden atanınca durumu "Atandı"ya döner.{% endif %}
+        </p>
+        {% if olaylar %}
+        <div class="table-responsive">
+            <table class="table table-striped table-sm align-middle mb-0">
+                <thead>
+                    <tr>
+                        <th scope="col">{{ t("Öncelik") }}</th>
+                        <th scope="col">{{ t("Olay ID") }}</th>
+                        <th scope="col">{{ t("Olay türü") }}</th>
+                        <th scope="col">{{ t("Kaynak IP") }}</th>
+                        <th scope="col">{{ t("Cihaz") }}</th>
+                        <th scope="col">{{ t("Durum") }}</th>
+                        <th scope="col">{{ t("Atanan analist") }}</th>
+                        <th scope="col">{{ t("Son görülme (UTC+03:00)") }}</th>
+                        <th scope="col">{{ t("İşlem") }}</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    {% for olay in olaylar %}
+                    <tr>
+                        <td><span class="badge {{ oncelik_renkleri.get(olay.oncelik, 'text-bg-secondary') }}">{{ cevir(oncelik_etiketleri.get(olay.oncelik, olay.oncelik)) }}</span></td>
+                        <td>{{ olay.id }}</td>
+                        <td>{{ olay.olay_turu }}</td>
+                        <td>{{ olay.kaynak_ip }}</td>
+                        <td>{{ olay.cihaz_adi }}</td>
+                        <td>{{ cevir(durum_etiketleri.get(olay.durum, olay.durum)) }}</td>
+                        <td>{{ olay.atanan_kullanici }}</td>
+                        <td>{{ olay.son_gorulme | zaman }}</td>
+                        <td><a class="btn btn-outline-primary btn-sm" href="{{ url_for('web.yeniden_atama_formu', olay_id=olay.id) }}">{{ t("Yeniden ata") }}</a></td>
+                    </tr>
+                    {% endfor %}
+                </tbody>
+            </table>
+        </div>
+        {% else %}
+        <p class="mb-0">{{ t("Yeniden atanabilecek açık olay yok.") }}</p>
+        {% endif %}
+    </div>
+</div>
+{% endblock %}

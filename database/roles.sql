@@ -2,7 +2,7 @@
 -- Parola veya bağlantı bilgisi BU DOSYADA YOKTUR.
 --
 -- Yeni kurulum sırası: schema.sql -> roles.sql -> migrations/001_kullanicilar.sql -> migrations/002_olay_atama.sql
---                      -> migrations/003_olay_hareketleri.sql
+--                      -> migrations/003_olay_hareketleri.sql -> migrations/004_analist_yonetimi.sql
 -- (roles.sql tabloların var olmasını ister; 001, 002 ve 003 ise rolün var olmasını ister.)
 -- Çalıştırma (veritabanı yöneticisi hesabıyla, hedef veritabanında):
 --   psql -v ON_ERROR_STOP=1 -d <veritabani> -f database/roles.sql
@@ -20,6 +20,8 @@
 -- tablosunda yalnızca SELECT ve dört sütunda INSERT (olay_id, kullanici_id, islem_turu, aciklama); id ve
 -- olusturulma için INSERT, UPDATE, DELETE, TRUNCATE, REFERENCES ve TRIGGER yok. 003 uygulanmamışsa
 -- bu adım atlanır (tablo yoksa hiçbir şey yapılmaz).
+-- 004_analist_yonetimi.sql uygulanmışsa onun yetkileri (2d) de aynı nedenle burada verilir (uygulanmamışsa atlanır):
+-- kullanicilar için dar INSERT/UPDATE (aktif_mi), analist_uzmanliklari için INSERT ve DELETE; kullanicilar DELETE yok.
 -- Sonda etkili yetkiler (rol üyelikleri ve PUBLIC dahil) kontrol edilir. Fazlalık varsa
 -- UYARI olarak listelenir; bu dosya üyelikleri ve PUBLIC yetkilerini değiştirmez.
 
@@ -101,6 +103,25 @@ BEGIN
 END
 $$;
 
+-- 2d) 004_analist_yonetimi.sql uygulanmışsa onun yetkilerini yeniden ver (uygulanmadıysa atlanır; o zaman 004
+-- kendi yetkilerini kendisi verir). Uygulandı mı? olay_hareketleri.islem_turu kuralında 'yeniden_atandi' var mı diye
+-- bakılır. Yeni analist eklemek ve aktif/pasif yapmak için dar kullanicilar yetkileri; uzmanlık ekleme/çıkarma için
+-- analist_uzmanliklari INSERT ve DELETE. kullanicilar için DELETE ve TRUNCATE yok.
+DO $$
+BEGIN
+    IF to_regclass('public.olay_hareketleri') IS NOT NULL
+       AND to_regclass('public.analist_uzmanliklari') IS NOT NULL
+       AND EXISTS (SELECT 1 FROM pg_constraint
+                   WHERE conrelid = to_regclass('public.olay_hareketleri')
+                     AND conname = 'olay_hareketleri_islem_turu_gecerli'
+                     AND pg_get_constraintdef(oid) LIKE '%yeniden_atandi%') THEN
+        GRANT INSERT (kullanici_adi, parola_hash, yetki, aktif_mi) ON public.kullanicilar TO siber_api;
+        GRANT UPDATE (aktif_mi) ON public.kullanicilar TO siber_api;
+        GRANT INSERT, DELETE ON public.analist_uzmanliklari TO siber_api;
+    END IF;
+END
+$$;
+
 -- 3) Etkili yetki kontrolü. has_*_privilege doğrudan yetkilerin yanında rol üyeliklerinden
 -- ve PUBLIC'ten gelenleri de sayar. Beklenenden fazlası varsa yalnızca uyarı verilir.
 DO $$
@@ -134,7 +155,10 @@ BEGIN
               OR (c.relname = 'olaylar' AND p.yetki = 'UPDATE' AND a.attname IN
                      ('tekrar_sayisi', 'ilk_gorulme', 'son_gorulme', 'atanan_id', 'durum'))
               OR (c.relname = 'kullanicilar' AND p.yetki = 'UPDATE' AND a.attname IN
-                     ('hatali_giris', 'kilit_bitis'))
+                     ('hatali_giris', 'kilit_bitis', 'aktif_mi'))
+              OR (c.relname = 'kullanicilar' AND p.yetki = 'INSERT' AND a.attname IN
+                     ('kullanici_adi', 'parola_hash', 'yetki', 'aktif_mi'))
+              OR (c.relname = 'analist_uzmanliklari' AND p.yetki = 'INSERT')
           )
         GROUP BY c.relname, p.yetki
         ORDER BY c.relname, p.yetki
@@ -152,6 +176,7 @@ BEGIN
           AND CASE WHEN p.yetki = 'MAINTAIN' AND current_setting('server_version_num')::int < 170000
                    THEN false
                    ELSE has_table_privilege('siber_api', c.oid, p.yetki) END
+          AND NOT (c.relname = 'analist_uzmanliklari' AND p.yetki = 'DELETE')
         ORDER BY c.relname, p.yetki
     LOOP
         fazla := fazla || format(E'\n  %s %s (tablo düzeyi)', satir.tablo, satir.yetki);

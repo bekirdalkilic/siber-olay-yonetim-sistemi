@@ -46,7 +46,10 @@ source .venv/bin/activate
 pip install -r requirements.txt
 ```
 
-PostgreSQL dosyaları bu sırayla çalıştırılmalıdır: `schema.sql`, `roles.sql`, `001_kullanicilar.sql`.
+PostgreSQL dosyaları bu sırayla çalıştırılmalıdır: `schema.sql`, `roles.sql`, `001_kullanicilar.sql`,
+`002_olay_atama.sql`, `003_olay_hareketleri.sql`, `004_analist_yonetimi.sql`, `005_olay_yeniden_acma.sql` (aşağıdaki komut yalnızca ilk
+adımları gösterir; **tam kurulum, başka bilgisayara taşıma ve PostgreSQL veri taşıma için
+[docs/KURULUM_VE_TASIMA.md](docs/KURULUM_VE_TASIMA.md) dosyasına bakın**).
 
 ```bash
 psql -U <yonetici> -d postgres -c "CREATE DATABASE siber_olay_yonetimi"

@@ -19,6 +19,8 @@ from pathlib import Path
 import psycopg
 import pytest
 
+from tests.dil_yardimcisi import dil_formsuz, eylemler, sayim
+
 from src.api.app import create_app
 from src.api.db import (
     OLAY_DETAY_SORGUSU,
@@ -659,9 +661,9 @@ def test_sayfa_salt_okunur_islem_formu_ve_dugmesi_yok(istemci, sistem, bayrak_ac
     # tests/test_analist_incelemeye_basla.py ve tests/test_analist_not_ekle.py dosyalarında sınanır.
     sistem.olaylar = [ornek_detay(hareketler=[hareket()], durum=durum)]
     govde = detay_sayfasi(istemci).get_data(as_text=True)
-    assert govde.count("<form") == 1 and 'action="/cikis"' in govde              # yalnızca gezinme çubuğundaki çıkış
-    assert govde.count("<button") == 1
-    assert "<textarea" not in govde and "<input" not in govde.replace('<input type="hidden" name="csrf_token"', "")
+    assert sayim(govde, "<form") == 1 and 'action="/cikis"' in govde              # yalnızca gezinme çubuğundaki çıkış
+    assert sayim(govde, "<button") == 1
+    assert "<textarea" not in govde and "<input" not in dil_formsuz(govde).replace('<input type="hidden" name="csrf_token"', "")
     for yazma_metni in ("İncelemeye başla<", "Not ekle<", "Kapat<", "Yeniden ata", "Durumu değiştir", "Kaydet"):
         assert yazma_metni not in govde
     assert "salt okunur" in govde.lower()

@@ -105,12 +105,11 @@ def olay_gonder(api_url, api_anahtari, olay, zaman_asimi=10):
     return durum, veri
 
 
-def argumanlari_oku(argv, ortam):
-    ayristirici = argparse.ArgumentParser(
-        prog="python -m src.ssh_ajan",
-        description="SSH log dosyasındaki brute-force alarmlarını API'ye gönderir.",
-    )
-    ayristirici.add_argument("--log", required=True, help="SSH log dosyası")
+def argumanlari_oku(argv, ortam, prog="python -m src.ssh_ajan",
+                    aciklama="SSH log dosyasındaki brute-force alarmlarını API'ye gönderir."):
+    """Komut satırı seçenekleri (nft_ajan da aynı fonksiyonu kullanır)."""
+    ayristirici = argparse.ArgumentParser(prog=prog, description=aciklama)
+    ayristirici.add_argument("--log", required=True, help="log dosyası")
     ayristirici.add_argument("--yil", type=int, required=True,
                              help="logun yılı (syslog'da yıl yoktur), örn. 2026")
     ayristirici.add_argument("--cihaz-adi", default=ortam.get("CIHAZ_ADI"),

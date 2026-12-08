@@ -1,64 +1,64 @@
 
+{% set durum_etiketleri = {"beklemede": "Beklemede", "atandi": "Atandı", "inceleniyor": "İnceleniyor", "kapatildi": "Kapatıldı"} %}
+{% set durum_renkleri = {"atandi": "text-bg-primary", "inceleniyor": "text-bg-warning", "kapatildi": "text-bg-success"} %}
 {% extends "temel.html" %}
-{% block baslik %}Analist Paneli{% endblock %}
+{% block baslik %}{{ t("Analist Paneli") }}{% endblock %}
 
 {% block icerik %}
 {% if olaylar is none %}
 {# Olay listesi özelliği kapalı (ANALYST_EVENTS_ENABLED): sayfa eskisi gibi karşılama metnini gösterir. #}
 <div class="card shadow-sm">
     <div class="card-body p-4">
-        <h1 class="h3">Analist Paneli</h1>
+        <h1 class="h3">{{ t("Analist Paneli") }}</h1>
 
-        <p>Hoş geldiniz, <strong>{{ kullanici.kullanici_adi }}</strong>.</p>
+        <p>{{ t("Hoş geldiniz,") }} <strong>{{ kullanici.kullanici_adi }}</strong>.</p>
 
         <p>
-            Bu panel, sistemde tespit edilen güvenlik
-            olaylarını incelemek amacıyla hazırlanmıştır.
+            {% if dil == "en" %}This panel is for reviewing the security incidents detected in the system.{% else %}Bu panel, sistemde tespit edilen güvenlik
+            olaylarını incelemek amacıyla hazırlanmıştır.{% endif %}
         </p>
 
-        <h2 class="h5">Planlanan İşlemler</h2>
+        <h2 class="h5">{{ t("Planlanan İşlemler") }}</h2>
 
         <ul>
-            <li>Güvenlik olaylarını görüntüleme</li>
-            <li>Olay detaylarını inceleme</li>
-            <li>Olayların durumunu takip etme</li>
+            <li>{{ t("Güvenlik olaylarını görüntüleme") }}</li>
+            <li>{{ t("Olay detaylarını inceleme") }}</li>
+            <li>{{ t("Olayların durumunu takip etme") }}</li>
         </ul>
 
         <p>
             <small>
-                Olay listeleme ve takip özellikleri
-                henüz geliştirme aşamasındadır.
+                {% if dil == "en" %}Incident listing and tracking features are still under development.{% else %}Olay listeleme ve takip özellikleri
+                henüz geliştirme aşamasındadır.{% endif %}
             </small>
         </p>
     </div>
 </div>
 {% else %}
-{% set durum_etiketleri = {"beklemede": "Beklemede", "atandi": "Atandı", "inceleniyor": "İnceleniyor", "kapatildi": "Kapatıldı"} %}
-{% set durum_renkleri = {"atandi": "text-bg-primary", "inceleniyor": "text-bg-warning", "kapatildi": "text-bg-success"} %}
 <div class="card shadow-sm mb-4">
     <div class="card-body p-4">
-        <h1 class="h3">Analist Paneli</h1>
+        <h1 class="h3">{{ t("Analist Paneli") }}</h1>
 
-        <p>Hoş geldiniz, <strong>{{ kullanici.kullanici_adi }}</strong>.</p>
+        <p>{{ t("Hoş geldiniz,") }} <strong>{{ kullanici.kullanici_adi }}</strong>.</p>
 
         <p>
-            Bu panel, sistemde tespit edilen güvenlik olaylarından
-            size atananları görüntülemeniz için hazırlanmıştır.
+            {% if dil == "en" %}This panel lets you view the security incidents assigned to you.{% else %}Bu panel, sistemde tespit edilen güvenlik olaylarından
+            size atananları görüntülemeniz için hazırlanmıştır.{% endif %}
         </p>
 
-        <h2 class="h5">Yapabilecekleriniz</h2>
+        <h2 class="h5">{{ t("Yapabilecekleriniz") }}</h2>
 
         <ul>
-            <li>Size atanan olayların ayrıntılarını ve işlem geçmişini görüntüleme</li>
-            <li>İncelemeyi başlatma</li>
-            <li>İnceleme sırasında olaya not ekleme</li>
-            <li>İncelemesi biten olayı kapanış gerekçesiyle kapatma</li>
+            <li>{{ t("Size atanan olayların ayrıntılarını ve işlem geçmişini görüntüleme") }}</li>
+            <li>{{ t("İncelemeyi başlatma") }}</li>
+            <li>{{ t("İnceleme sırasında olaya not ekleme") }}</li>
+            <li>{{ t("İncelemesi biten olayı kapanış gerekçesiyle kapatma") }}</li>
         </ul>
 
         <p class="mb-0">
             <small>
-                Bu işlemler her olayın "Detay" sayfasından yapılır.
-                Kapatılan olaylar listede kalır; yalnızca görüntülenebilir.
+                {% if dil == "en" %}These actions are performed from each incident's "Details" page. Closed incidents stay in the list and are view-only.{% else %}Bu işlemler her olayın "Detay" sayfasından yapılır.
+                Kapatılan olaylar listede kalır; yalnızca görüntülenebilir.{% endif %}
             </small>
         </p>
     </div>
@@ -66,11 +66,11 @@
 
 <div class="card shadow-sm">
     <div class="card-body p-4">
-        <h2 class="h5">Bana Atanan Olaylar</h2>
+        <h2 class="h5">{{ t("Bana Atanan Olaylar") }}</h2>
 
         <p class="text-body-secondary small">
-            Size atanmış en güncel 50 olay, son görülme zamanına göre.
-            Güncel listeyi görmek için sayfayı yenileyin.
+            {% if dil == "en" %}The 50 most recent incidents assigned to you, by last seen time. Reload the page to see the current list.{% else %}Size atanmış en güncel 50 olay, son görülme zamanına göre.
+            Güncel listeyi görmek için sayfayı yenileyin.{% endif %}
         </p>
 
         {% if olaylar %}
@@ -78,15 +78,15 @@
             <table class="table table-striped table-sm align-middle mb-0">
                 <thead>
                     <tr>
-                        <th scope="col">Olay ID</th>
-                        <th scope="col">Olay türü</th>
-                        <th scope="col">Kaynak IP</th>
-                        <th scope="col">Hedef IP</th>
-                        <th scope="col">Cihaz</th>
-                        <th scope="col">Durum</th>
-                        <th scope="col">Tekrar sayısı</th>
-                        <th scope="col">Son görülme (UTC+03:00)</th>
-                        <th scope="col">Ayrıntı</th>
+                        <th scope="col">{{ t("Olay ID") }}</th>
+                        <th scope="col">{{ t("Olay türü") }}</th>
+                        <th scope="col">{{ t("Kaynak IP") }}</th>
+                        <th scope="col">{{ t("Hedef IP") }}</th>
+                        <th scope="col">{{ t("Cihaz") }}</th>
+                        <th scope="col">{{ t("Durum") }}</th>
+                        <th scope="col">{{ t("Tekrar sayısı") }}</th>
+                        <th scope="col">{{ t("Son görülme (UTC+03:00)") }}</th>
+                        <th scope="col">{{ t("Ayrıntı") }}</th>
                     </tr>
                 </thead>
                 <tbody>
@@ -97,18 +97,18 @@
                         <td>{{ olay.kaynak_ip }}</td>
                         <td>{{ olay.hedef_ip or "-" }}</td>
                         <td>{{ olay.cihaz_adi }}</td>
-                        <td><span class="badge {{ durum_renkleri.get(olay.durum, 'text-bg-secondary') }}">{{ durum_etiketleri.get(olay.durum, olay.durum) }}</span></td>
+                        <td><span class="badge {{ durum_renkleri.get(olay.durum, 'text-bg-secondary') }}">{{ cevir(durum_etiketleri.get(olay.durum, olay.durum)) }}</span></td>
                         <td>{{ olay.tekrar_sayisi }}</td>
                         <td>{{ olay.son_gorulme | zaman }}</td>
                         {# Salt okunur detay sayfasına GET bağlantısı; adres olay numarasından üretilir. #}
-                        <td class="text-end"><a class="btn btn-outline-primary btn-sm" href="{{ url_for('web.analist_olay_detayi', olay_id=olay.id) }}">Detay</a></td>
+                        <td class="text-end"><a class="btn btn-outline-primary btn-sm" href="{{ url_for('web.analist_olay_detayi', olay_id=olay.id) }}">{{ t("Detay") }}</a></td>
                     </tr>
                     {% endfor %}
                 </tbody>
             </table>
         </div>
         {% else %}
-        <p class="mb-0">Size atanmış olay bulunmuyor.</p>
+        <p class="mb-0">{{ t("Size atanmış olay bulunmuyor.") }}</p>
         {% endif %}
     </div>
 </div>

@@ -1,22 +1,16 @@
-"""Web arayüzü: giriş, çıkış ve rol bazlı sayfalar (Flask Blueprint).
+"""Web arayüzü: giriş/çıkış, dil, yönetici ve analist sayfaları (Flask Blueprint).
 
-Akış: /giris -> CSRF kontrolü -> giris_isle -> oturum -> /yonetici (yetki=1) ya da /analist (yetki=0)
-/yonetici sayfası veritabanındaki son olayları tablo olarak listeler (Olay ID her zaman; durum ve atanan analist
-yalnızca ANALYST_EVENTS_ENABLED açıkken, çünkü olaylar.atanan_id/durum 002 şemasındadır).
-/analist sayfası (ANALYST_EVENTS_ENABLED açıksa) yalnızca giriş yapan analiste atanmış olayları listeler.
-/analist/olay/<id> sayfası (aynı bayrak) analistin KENDİ olayının detayını ve geçmişini gösterir (sadece okuma).
-POST /analist/olay/<id>/incelemeye-basla (aynı bayrak) atanmış olayı "inceleniyor" durumuna geçirir.
-POST /analist/olay/<id>/not-ekle (aynı bayrak) "inceleniyor" durumundaki olaya not ekler (durum değişmez).
-POST /analist/olay/<id>/kapat (aynı bayrak) "inceleniyor" durumundaki olayı zorunlu kapanış gerekçesiyle kapatır.
-Olay işlemlerinin iş mantığı (durum kuralları, not doğrulaması, SQL) src/api/inceleme.py'dedir; burada yalnızca
-yetki, CSRF, yönlendirme ve hata kodu çevirisi yapılır.
+Akış: /giris -> CSRF kontrolü -> giris_isle -> oturum -> /yonetici (yetki=1) ya da /analist (yetki=0).
+Olay ve yönetim sayfaları ANALYST_EVENTS_ENABLED bayrağı açıkken çalışır; kapalıyken 404 verir.
+İş mantığı (kurallar, SQL, transaction) inceleme.py ve analist_yonetimi.py'dedir; burada yalnızca yetki, CSRF,
+yönlendirme ve hata kodunun HTTP durumuna çevrilmesi yapılır.
 """
 import hmac
 import secrets
 from datetime import timedelta, timezone
 
 import psycopg
-from flask import Blueprint, current_app, redirect, render_template, request, session, url_for
+from flask import Blueprint, current_app, flash, redirect, render_template, request, session, url_for
 
 from src.api.db import (
     OLAY_GECMISI_LIMITI,
@@ -25,7 +19,20 @@ from src.api.db import (
     analistin_olaylarini_getir,
     son_olaylari_getir,
 )
+from src.api.analist_yonetimi import (
+    UZMANLIKLAR,
+    AnalistIslemHatasi,
+    analist_aktifligini_degistir,
+    analist_olustur,
+    analist_uzmanliklarini_guncelle,
+    analistleri_listele,
+    olayi_yeniden_ata,
+    uygun_analistleri_getir,
+    yeniden_atanabilir_olay_getir,
+    yeniden_atanabilir_olaylari_getir,
+)
 from src.api.inceleme import ACIKLAMA_AZAMI, OlayIslemHatasi, incelemeye_basla, not_ekle, olayi_kapat
+from src.api.dil import DILLER, aktif_dil, cevir
 from src.api.kullanici import giris_isle, kullanici_getir
 
 web = Blueprint("web", __name__)
@@ -38,18 +45,17 @@ GENEL_GIRIS_HATASI = "Kullanıcı adı veya parola hatalı ya da hesap geçici o
 
 
 # ---------- CSRF ----------
-# CSRF: başka bir sitenin, açık oturumunu kullanarak senin adına form göndermesi.
-# Önlem: her formda oturuma özel gizli bir token olur; başka site bunu bilemez.
+# CSRF: başka bir sitenin açık oturumunuzla form göndermesi. Önlem: her formda oturuma özel gizli token vardır.
 
 def csrf_token():
-    """Oturumdaki CSRF token'ını döndürür (yoksa üretir). Şablonlarda da kullanılır."""
+    """Oturumdaki CSRF token'ı (yoksa üretir)."""
     if "csrf_token" not in session:
         session["csrf_token"] = secrets.token_hex(32)
     return session["csrf_token"]
 
 
 def csrf_gecerli_mi():
-    """Formdan gelen csrf_token oturumdakiyle aynı mı? (sabit sürede karşılaştırır)"""
+    """Formdaki csrf_token oturumdakiyle aynı mı? (sabit sürede karşılaştırır)"""
     beklenen = session.get("csrf_token", "")
     gelen = request.form.get("csrf_token", "")
     if not beklenen:
@@ -59,34 +65,48 @@ def csrf_gecerli_mi():
 
 @web.app_context_processor
 def sablon_degiskenleri():
-    return {"csrf_token": csrf_token}
+    # t ve cevir aynı işlevdir: düz metin (str) döner, Jinja'nın otomatik kaçışından geçer (kaçışı kapatan yapı yok).
+    return {"csrf_token": csrf_token, "t": cevir, "cevir": cevir, "dil": aktif_dil()}
 
 
-# Veritabanında zamanlar saat dilimli tutulur; panelde Türkiye saatiyle (UTC+03:00) gösterilir.
+# Zamanlar veritabanında saat dilimli tutulur, panelde UTC+03:00 gösterilir.
 GOSTERIM_SAAT_DILIMI = timezone(timedelta(hours=3))
 
 
 @web.app_template_filter("zaman")
 def zaman_yaz(zaman):
-    """Saat dilimli datetime'ı "2026-11-24 13:58:18" biçiminde (UTC+03:00) yazar."""
+    """Zamanı "2026-11-24 13:58:18" biçiminde (UTC+03:00) yazar."""
     return zaman.astimezone(GOSTERIM_SAAT_DILIMI).strftime("%Y-%m-%d %H:%M:%S")
 
 
 # ---------- yardımcılar ----------
 
 def rol_sayfasi(yetki):
-    """Rol sayfası: yönetici -> /yonetici, analist -> /analist (hep sabit adres, açık yönlendirme yok)."""
+    """Yönetici -> /yonetici, analist -> /analist (sabit adres, açık yönlendirme yok)."""
     return url_for("web.yonetici") if yetki == YONETICI else url_for("web.analist")
 
 
 def hata_sayfasi(baslik, mesaj, geri_url, durum):
     """hata.html sayfasını verilen HTTP durum koduyla (403, 503 gibi) döndürür."""
-    sayfa = render_template("hata.html", baslik=baslik, mesaj=mesaj, geri_url=geri_url)
+    sayfa = render_template("hata.html", baslik=cevir(baslik), mesaj=cevir(mesaj), geri_url=geri_url)
     return sayfa, durum
 
 
+def oturumu_temizle():
+    """Oturumu boşaltır; yalnızca dil tercihi korunur (kullanıcı verisi değildir)."""
+    dil = session.get("dil")
+    session.clear()
+    if dil in DILLER:
+        session["dil"] = dil
+
+
+def csrf_hatasi_sayfasi(mesaj, geri_url):
+    """CSRF doğrulaması başarısız olunca gösterilen 403 sayfası (tüm formlar aynı başlığı kullanır)."""
+    return hata_sayfasi("Güvenlik doğrulaması başarısız", mesaj, geri_url, 403)
+
+
 def veritabani_hatasi_sayfasi(hata):
-    """Veritabanı hatasında sabit bir 503 sayfası döner; hata metni ne sayfaya ne loga yazılır."""
+    """Sabit 503 sayfası; hata metni sayfaya da loga da yazılmaz (bağlantı bilgisi sızmasın)."""
     current_app.logger.error(
         "Web: veritabanı hatası (hata: %s, sqlstate: %s)", type(hata).__name__, hata.sqlstate
     )
@@ -98,14 +118,22 @@ def veritabani_hatasi_sayfasi(hata):
     )
 
 
-def yetkili_kullaniciyi_getir(en_az_yetki):
-    """Kullanıcı bu sayfayı açabilir mi? Açabilirse (kullanici, None), açamazsa (None, hazır yanıt) döner.
-
-    Yanıt: oturum/kullanıcı yoksa /giris'e, yetki yetmiyorsa kendi sayfasına 302; veritabanı hatasında 503.
-    Kullanıcı HER istekte veritabanından okunur; çerezdeki bilgiye güvenilmez.
-    """
+def oturumdaki_kullanici_id():
+    """Oturumdaki kullanıcı id'si; yoksa ya da tam sayı değilse (bozuk oturum) None."""
     kullanici_id = session.get("kullanici_id")
-    if not isinstance(kullanici_id, int) or isinstance(kullanici_id, bool):
+    if isinstance(kullanici_id, int) and not isinstance(kullanici_id, bool):
+        return kullanici_id
+    return None
+
+
+def yetkili_kullaniciyi_getir(en_az_yetki):
+    """Kullanıcı sayfayı açabilir mi? (kullanici, None) ya da (None, hazır yanıt) döner.
+
+    Oturum yoksa /giris'e, yetki yetmiyorsa kendi sayfasına yönlendirir. Kullanıcı HER istekte
+    veritabanından okunur; çerezdeki bilgiye güvenilmez.
+    """
+    kullanici_id = oturumdaki_kullanici_id()
+    if kullanici_id is None:
         return None, redirect(url_for("web.giris"))
 
     try:
@@ -133,26 +161,21 @@ def ana_sayfa():
 @web.route("/giris", methods=["GET", "POST"])
 def giris():
     if request.method == "GET":
-        # Zaten giriş yapılmışsa formu gösterme; güncel rolüne göre kendi sayfasına yolla.
-        kullanici_id = session.get("kullanici_id")
-        if isinstance(kullanici_id, int) and not isinstance(kullanici_id, bool):
+        # Zaten giriş yapılmışsa kendi sayfasına yolla.
+        kullanici_id = oturumdaki_kullanici_id()
+        if kullanici_id is not None:
             try:
                 kullanici = kullanici_getir(current_app.config["DATABASE_URL"], kullanici_id)
             except psycopg.Error as hata:
                 return veritabani_hatasi_sayfasi(hata)
             if kullanici is not None:
                 return redirect(rol_sayfasi(kullanici["yetki"]))
-            session.clear()  # kullanıcı artık yok ya da pasif: eski oturumu at
+            session.clear()  # kullanıcı yok ya da pasif
         csrf_token()  # oturumu ve token'ı hazırla
         return render_template("giris.html")
 
     if not csrf_gecerli_mi():
-        return hata_sayfasi(
-            "Güvenlik doğrulaması başarısız",
-            "Form süresi dolmuş olabilir. Giriş sayfasını yenileyip tekrar deneyin.",
-            url_for("web.giris"),
-            403,
-        )
+        return csrf_hatasi_sayfasi("Form süresi dolmuş olabilir. Giriş sayfasını yenileyip tekrar deneyin.", url_for("web.giris"))
 
     kullanici_adi = request.form.get("kullanici_adi", "").strip()
     parola = request.form.get("parola", "")
@@ -162,12 +185,12 @@ def giris():
         return veritabani_hatasi_sayfasi(hata)
 
     if kullanici is None:
-        # 401 Unauthorized: kimlik doğrulanamadı. Parola forma geri YAZILMAZ.
+        # 401: parola forma geri yazılmaz.
         return render_template(
             "giris.html", hata=GENEL_GIRIS_HATASI, kullanici_adi=kullanici_adi
         ), 401
 
-    session.clear()  # eski oturum verisini at (oturum sabitleme saldırısına karşı)
+    oturumu_temizle()  # oturum sabitlemeye karşı eski oturumu at
     session.permanent = True  # PERMANENT_SESSION_LIFETIME (30 dk) geçerli olsun
     session["kullanici_id"] = kullanici["id"]
     csrf_token()  # yeni oturum için yeni token
@@ -176,16 +199,38 @@ def giris():
 
 @web.post("/cikis")
 def cikis():
-    """Çıkış sadece POST + CSRF ile yapılır (bir link/resim ile tetiklenemesin)."""
+    """Çıkış yalnızca POST + CSRF ile yapılır."""
     if not csrf_gecerli_mi():
-        return hata_sayfasi(
-            "Güvenlik doğrulaması başarısız",
-            "Çıkış yapılamadı. Sayfayı yenileyip tekrar deneyin.",
-            url_for("web.giris"),
-            403,
-        )
-    session.clear()
+        return csrf_hatasi_sayfasi("Çıkış yapılamadı. Sayfayı yenileyip tekrar deneyin.", url_for("web.giris"))
+    oturumu_temizle()
     return redirect(url_for("web.giris"))
+
+
+def guvenli_donus_adresi(adres):
+    """Dil değişince dönülecek adres: yalnızca bu uygulamanın GET ile açılan bir sayfasının yolu kabul edilir
+    (açık yönlendirme yok: başka site, "//", "\\", sorgu ve denetim karakterleri reddedilir). Aksi halde /giris."""
+    varsayilan = url_for("web.giris")
+    if not isinstance(adres, str) or not adres.startswith("/") or adres.startswith("//"):
+        return varsayilan
+    if "\\" in adres or "?" in adres or "#" in adres or any(ord(harf) < 32 or ord(harf) == 127 for harf in adres):
+        return varsayilan
+    try:
+        current_app.url_map.bind("localhost").match(adres, method="GET")
+    except Exception:  # NotFound, MethodNotAllowed, RequestRedirect: hepsi "geçerli sayfa değil"
+        return varsayilan
+    return adres
+
+
+@web.post("/dil")
+def dil_degistir():
+    """Arayüz dilini değiştirir (POST + CSRF). Formdan "dil" (tr/en) ve "donus" (dönülecek yol) okunur."""
+    if not csrf_gecerli_mi():
+        return csrf_hatasi_sayfasi("İşlem yapılamadı. Sayfayı yenileyip tekrar deneyin.", url_for("web.giris"))
+    dil = request.form.get("dil")
+    if dil not in DILLER:
+        return hata_sayfasi("Geçersiz istek", "Geçersiz dil.", url_for("web.giris"), 422)
+    session["dil"] = dil
+    return redirect(guvenli_donus_adresi(request.form.get("donus")), code=303)
 
 
 @web.get("/yonetici")
@@ -197,7 +242,6 @@ def yonetici():
         olaylar = son_olaylari_getir(current_app.config["DATABASE_URL"])
     except psycopg.Error as db_hatasi:
         return veritabani_hatasi_sayfasi(db_hatasi)
-    # Durum ve atanan analist sütunları yalnızca bayrak açıkken sorgulanır (db.son_olaylari_getir ile aynı bayrak).
     return render_template("yonetici.html", kullanici=kullanici, olaylar=olaylar,
                            olay_durumu_gorunur=analist_olaylari_acik_mi())
 
@@ -207,14 +251,13 @@ def analist():
     kullanici, hata = yetkili_kullaniciyi_getir(ANALIST)
     if hata is not None:
         return hata
-    if kullanici["yetki"] == YONETICI:  # yönetici kendi sayfasına
+    if kullanici["yetki"] == YONETICI:
         return redirect(url_for("web.yonetici"))
     if not analist_olaylari_acik_mi():
-        # Özellik kapalı: yeni şemaya (atanan_id, durum) sorgu atılmaz; sayfa eskisi gibi açılır.
+        # Özellik kapalı: yeni şemaya sorgu atılmaz.
         return render_template("analist.html", kullanici=kullanici, olaylar=None)
     try:
-        # Analist kimliği YALNIZCA yetkili_kullaniciyi_getir'in veritabanından doğruladığı
-        # kullanıcıdan alınır; URL, form ve query parametrelerine bakılmaz.
+        # Analist kimliği yalnızca veritabanından doğrulanmış kullanıcıdan alınır (URL/form'dan değil).
         olaylar = analistin_olaylarini_getir(current_app.config["DATABASE_URL"], kullanici["id"])
     except psycopg.Error as db_hatasi:
         return veritabani_hatasi_sayfasi(db_hatasi)
@@ -222,7 +265,7 @@ def analist():
 
 
 def olay_bulunamadi_sayfasi():
-    """404 sayfası. Olay yok, başkasının, ya da özellik kapalı: HEPSİ aynı gövde (olay numarası yansıtılmaz)."""
+    """Olay yok, başkasının ya da özellik kapalıysa HEPSİ aynı 404 (olayın varlığı sızmasın)."""
     return hata_sayfasi(
         "Olay bulunamadı",
         "İstediğiniz olay bulunamadı.",
@@ -233,19 +276,14 @@ def olay_bulunamadi_sayfasi():
 
 @web.get("/analist/olay/<int:olay_id>")
 def analist_olay_detayi(olay_id):
-    """Analistin kendi olayının detayı ve geçmişi (bu GET rotası yalnızca okur; işlemler ayrı POST rotalarındadır).
-
-    Sıra: bayrak -> oturum/rol (veritabanından) -> olay sorgusu (atanan_id ile). Olay numarası URL'den gelir
-    ama tek başına yetki sağlamaz; analist kimliği yalnızca doğrulanmış kullanıcıdan alınır.
-    """
+    """Analistin KENDİ olayının detayı ve geçmişi (salt okunur). Sorgu atanan_id ile de süzer: sahiplik kontrolü."""
     if not analist_olaylari_acik_mi():
-        # Özellik kapalı: yeni şemaya (atanan_id, olay_hareketleri) sorgu atılmaz, oturuma bile bakılmaz;
-        # rota hiç yokmuş gibi 404 döner.
+        # Özellik kapalı: rota yokmuş gibi 404.
         return olay_bulunamadi_sayfasi()
     kullanici, hata = yetkili_kullaniciyi_getir(ANALIST)
     if hata is not None:
         return hata
-    if kullanici["yetki"] == YONETICI:  # yönetici kendi sayfasına
+    if kullanici["yetki"] == YONETICI:
         return redirect(url_for("web.yonetici"))
     try:
         detay = analistin_olay_detayini_getir(current_app.config["DATABASE_URL"], kullanici["id"], olay_id)
@@ -265,12 +303,10 @@ def analist_olay_detayi(olay_id):
 
 
 def olay_islem_hatasi_sayfasi(hata, olay_id):
-    """OlayIslemHatasi'nı HTTP durumuna çevirir: gecersiz_aciklama 422, yetkisiz 403, olay_bulunamadi 404,
-    gecersiz_durum 409. Mesajlar inceleme.py'deki sabit metinlerdir (kullanıcı girdisi ya da SQL içermez).
-    Tanımsız bir kod yeniden fırlatılır (500): yeni bir hata kodu eklenip burada unutulursa sessizce geçmesin.
-    """
+    """OlayIslemHatasi kodunu HTTP durumuna çevirir. Mesajlar inceleme.py'deki sabit metinlerdir.
+    Tanımsız kod yeniden fırlatılır (500): yeni kod eklenip buraya yazılmazsa sessizce geçmesin."""
     if hata.kod == "olay_bulunamadi":
-        return olay_bulunamadi_sayfasi()    # GET detay sayfasıyla birebir aynı 404 (başkasının olayı sızmaz)
+        return olay_bulunamadi_sayfasi()    # GET detay sayfasıyla aynı 404 (başkasının olayı sızmaz)
     detay_adresi = url_for("web.analist_olay_detayi", olay_id=olay_id)
     if hata.kod == "gecersiz_aciklama":
         return hata_sayfasi("Geçersiz açıklama", hata.mesaj, detay_adresi, 422)
@@ -282,11 +318,9 @@ def olay_islem_hatasi_sayfasi(hata, olay_id):
 
 
 def olay_islemi_on_kontrol(olay_id):
-    """Olay işlemi (POST) rotalarının ORTAK ön kontrolü: (kullanici, None) ya da (None, hazır yanıt) döndürür.
-
-    Sıra: bayrak -> oturum/rol (veritabanından) -> yönetici engeli -> CSRF. Hazır yanıt gelirse rota onu olduğu gibi
-    döndürür; hiçbir olay işlemi yapılmaz. Analist kimliği YALNIZCA buradan dönen doğrulanmış kullanıcıdan alınır.
-    """
+    """Olay işlemi POST rotalarının ortak ön kontrolü: (kullanici, None) ya da (None, hazır yanıt).
+    Sıra: bayrak -> oturum/rol (veritabanından) -> yönetici engeli -> CSRF. Analist kimliği yalnızca
+    buradan dönen doğrulanmış kullanıcıdan alınır."""
     if not analist_olaylari_acik_mi():
         # Özellik kapalı: yeni şemaya sorgu atılmaz, oturuma bile bakılmaz; rota yokmuş gibi 404.
         return None, olay_bulunamadi_sayfasi()
@@ -296,22 +330,13 @@ def olay_islemi_on_kontrol(olay_id):
     if kullanici["yetki"] == YONETICI:  # yönetici kendi sayfasına; işlem yapılmaz
         return None, redirect(url_for("web.yonetici"))
     if not csrf_gecerli_mi():
-        return None, hata_sayfasi(
-            "Güvenlik doğrulaması başarısız",
-            "İşlem yapılamadı. Olay sayfasını yenileyip tekrar deneyin.",
-            url_for("web.analist_olay_detayi", olay_id=olay_id),
-            403,
-        )
+        return None, csrf_hatasi_sayfasi("İşlem yapılamadı. Olay sayfasını yenileyip tekrar deneyin.", url_for("web.analist_olay_detayi", olay_id=olay_id))
     return kullanici, None
 
 
 @web.post("/analist/olay/<int:olay_id>/incelemeye-basla")
 def analist_incelemeye_basla(olay_id):
-    """"İncelemeye Başla": analistin KENDİ 'atandi' olayını 'inceleniyor' durumuna geçirir (yalnızca POST).
-
-    Ön kontroller olay_islemi_on_kontrol'dedir. Formdan yalnızca csrf_token okunur (başka hiçbir alan işleme
-    katılmaz). Durum/yetki/sahiplik kontrolleri ve tek-transaction yazma inceleme.py'dedir.
-    """
+    """Kendi 'atandi' olayını 'inceleniyor' yapar. Formdan yalnızca csrf_token okunur."""
     kullanici, hazir_yanit = olay_islemi_on_kontrol(olay_id)
     if hazir_yanit is not None:
         return hazir_yanit
@@ -321,18 +346,12 @@ def analist_incelemeye_basla(olay_id):
         return olay_islem_hatasi_sayfasi(islem_hatasi, olay_id)
     except psycopg.Error as db_hatasi:
         return veritabani_hatasi_sayfasi(db_hatasi)
-    # 303 See Other: tarayıcı sonucu GET ile ister; sayfa yenilenince form yeniden gönderilmez.
-    return redirect(url_for("web.analist_olay_detayi", olay_id=olay_id), code=303)
+    return redirect(url_for("web.analist_olay_detayi", olay_id=olay_id), code=303)  # 303: yenilemede form tekrar gönderilmez
 
 
 @web.post("/analist/olay/<int:olay_id>/not-ekle")
 def analist_not_ekle(olay_id):
-    """"Not Ekle": analistin KENDİ 'inceleniyor' olayına not ekler; olayın durumu değişmez (yalnızca POST).
-
-    Ön kontroller olay_islemi_on_kontrol'dedir. Formdan yalnızca csrf_token ve "aciklama" (not metni) okunur.
-    Notu doğrulama (boş olamaz, en fazla 2000 karakter, geçersiz karakter) ve kırpma inceleme.not_ekle'nin işidir;
-    burada metne dokunulmaz, ham değer olduğu gibi iletilir. Not metni hiçbir sayfaya ya da loga yazılmaz.
-    """
+    """Kendi 'inceleniyor' olayına not ekler (durum değişmez). Metin doğrulaması inceleme.py'dedir."""
     kullanici, hazir_yanit = olay_islemi_on_kontrol(olay_id)
     if hazir_yanit is not None:
         return hazir_yanit
@@ -342,18 +361,12 @@ def analist_not_ekle(olay_id):
         return olay_islem_hatasi_sayfasi(islem_hatasi, olay_id)
     except psycopg.Error as db_hatasi:
         return veritabani_hatasi_sayfasi(db_hatasi)
-    return redirect(url_for("web.analist_olay_detayi", olay_id=olay_id), code=303)
+    return redirect(url_for("web.analist_olay_detayi", olay_id=olay_id), code=303)  # 303: yenilemede form tekrar gönderilmez
 
 
 @web.post("/analist/olay/<int:olay_id>/kapat")
 def analist_olay_kapat(olay_id):
-    """Olayı Kapat: analistin KENDİ 'inceleniyor' olayını zorunlu gerekçeyle 'kapatildi' durumuna geçirir (yalnızca POST).
-
-    Ön kontroller olay_islemi_on_kontrol'dedir. Formdan yalnızca csrf_token ve "aciklama" (kapanış gerekçesi) okunur.
-    Gerekçeyi doğrulama (zorunlu, en fazla 2000 karakter, geçersiz karakter), kırpma ve durum geçişi inceleme.olayi_kapat'ın
-    işidir: durum UPDATE'i ile geçmiş INSERT'i orada TEK transaction'da yapılır. Burada gerekçeye dokunulmaz, ham değer
-    olduğu gibi iletilir; gerekçe hiçbir sayfaya ya da loga yazılmaz. Kapanan olay bir daha değiştirilemez (409).
-    """
+    """Kendi 'inceleniyor' olayını zorunlu gerekçeyle kapatır. Gerekçeye burada dokunulmaz."""
     kullanici, hazir_yanit = olay_islemi_on_kontrol(olay_id)
     if hazir_yanit is not None:
         return hazir_yanit
@@ -363,7 +376,200 @@ def analist_olay_kapat(olay_id):
         return olay_islem_hatasi_sayfasi(islem_hatasi, olay_id)
     except psycopg.Error as db_hatasi:
         return veritabani_hatasi_sayfasi(db_hatasi)
-    return redirect(url_for("web.analist_olay_detayi", olay_id=olay_id), code=303)
+    return redirect(url_for("web.analist_olay_detayi", olay_id=olay_id), code=303)  # 303: yenilemede form tekrar gönderilmez
+
+
+# ---------- yönetici: analist yönetimi ve yeniden atama ----------
+# Bu rotaların hepsi: bayrak (ANALYST_EVENTS_ENABLED) -> oturum/rol (veritabanından, yalnızca yönetici) -> (POST ise)
+# CSRF sırasını izler. Yönetici kimliği YALNIZCA doğrulanmış kullanıcıdan alınır; formdan alınmaz.
+
+# AnalistIslemHatasi kodu -> (başlık, HTTP durumu). Mesajlar analist_yonetimi.py'deki sabit metinlerdir.
+YONETIM_HATA_DURUMLARI = {
+    "gecersiz_kullanici_adi": ("Geçersiz kullanıcı adı", 422),
+    "gecersiz_parola": ("Geçersiz parola", 422),
+    "gecersiz_uzmanlik": ("Geçersiz uzmanlık", 422),
+    "kullanici_adi_var": ("Kullanıcı adı kullanılıyor", 409),
+    "analist_bulunamadi": ("Analist bulunamadı", 404),
+    "olay_bulunamadi": ("Olay bulunamadı", 404),
+    "yetkisiz": ("Yetkisiz işlem", 403),
+    "olay_kapali": ("İşlem yapılamadı", 409),
+    "olay_atanmamis": ("İşlem yapılamadı", 409),
+    "analist_uygun_degil": ("İşlem yapılamadı", 409),
+    "ayni_analist": ("İşlem yapılamadı", 409),
+    "uzman_degil": ("İşlem yapılamadı", 409),
+    "analist_dolu": ("İşlem yapılamadı", 409),
+}
+
+
+def yonetim_hata_sayfasi(hata, geri_url):
+    """AnalistIslemHatasi'nı HTTP durumuna çevirir. Tanımsız kod yeniden fırlatılır (500): yeni kod eklenip
+    buraya yazılması unutulursa sessizce geçmesin."""
+    if hata.kod not in YONETIM_HATA_DURUMLARI:
+        raise hata
+    baslik, durum = YONETIM_HATA_DURUMLARI[hata.kod]
+    return hata_sayfasi(baslik, hata.mesaj, geri_url, durum)
+
+
+def yonetim_veritabani_hatasi(hata):
+    """Yönetim işleminde veritabanı hatası. İzin/kural hatası (42501, 23514) 004 migrasyonunun uygulanmadığını
+    gösterir: yöneticiye bunu söyleyen sabit bir 503 sayfası; diğer hatalar genel 503 sayfasıdır."""
+    if getattr(hata, "sqlstate", None) in ("42501", "23514"):
+        current_app.logger.error("Web: yönetim işlemi veritabanı izni/kuralı hatası (sqlstate: %s)", hata.sqlstate)
+        return hata_sayfasi(
+            "Veritabanı güncellemesi gerekli",
+            "Bu işlem için database/migrations/004_analist_yonetimi.sql uygulanmış olmalı. "
+            "Veritabanı yöneticisine başvurun.",
+            url_for("web.yonetici"),
+            503,
+        )
+    return veritabani_hatasi_sayfasi(hata)
+
+
+def sayfa_bulunamadi():
+    return hata_sayfasi("Sayfa bulunamadı", "İstediğiniz sayfa bulunamadı.", url_for("web.giris"), 404)
+
+
+def yonetim_on_kontrol(post=False):
+    """Yönetici sayfalarının ORTAK ön kontrolü: (kullanici, None) ya da (None, hazır yanıt)."""
+    if not analist_olaylari_acik_mi():
+        return None, sayfa_bulunamadi()      # özellik kapalı: rota yokmuş gibi 404, oturuma bile bakılmaz
+    kullanici, hata = yetkili_kullaniciyi_getir(YONETICI)
+    if hata is not None:
+        return None, hata
+    if post and not csrf_gecerli_mi():
+        return None, csrf_hatasi_sayfasi("İşlem yapılamadı. Sayfayı yenileyip tekrar deneyin.", url_for("web.analist_yonetimi"))
+    return kullanici, None
+
+
+def yonetim_islemini_calistir(geri, islem, *argumanlar):
+    """Yönetim işlemini çalıştırır. Hata varsa hazır hata sayfasını, yoksa None döndürür."""
+    try:
+        islem(current_app.config["DATABASE_URL"], *argumanlar)
+    except AnalistIslemHatasi as islem_hatasi:
+        return yonetim_hata_sayfasi(islem_hatasi, geri)
+    except psycopg.Error as db_hatasi:
+        return yonetim_veritabani_hatasi(db_hatasi)
+    return None
+
+
+def form_kimligi(deger):
+    """Formdan gelen kimlik metnini int'e çevirir; rakam değilse ya da çok uzunsa None."""
+    if isinstance(deger, str) and deger.isascii() and deger.isdigit() and len(deger) <= 19:
+        return int(deger)
+    return None
+
+
+@web.get("/yonetici/analistler")
+def analist_yonetimi():
+    kullanici, hazir_yanit = yonetim_on_kontrol()
+    if hazir_yanit is not None:
+        return hazir_yanit
+    try:
+        analistler = analistleri_listele(current_app.config["DATABASE_URL"])
+    except psycopg.Error as db_hatasi:
+        return veritabani_hatasi_sayfasi(db_hatasi)
+    return render_template("analist_yonetimi.html", kullanici=kullanici, analistler=analistler,
+                           uzmanliklar=UZMANLIKLAR)
+
+
+@web.post("/yonetici/analistler/olustur")
+def analist_olustur_isle():
+    """Yeni analist: kullanıcı adı, parola, aktiflik ve uzmanlık. Parola forma geri yazılmaz, loga girmez."""
+    kullanici, hazir_yanit = yonetim_on_kontrol(post=True)
+    if hazir_yanit is not None:
+        return hazir_yanit
+    geri = url_for("web.analist_yonetimi")
+    hata_yaniti = yonetim_islemini_calistir(
+        geri, analist_olustur,
+        request.form.get("kullanici_adi", "").strip(),
+        request.form.get("parola", ""),
+        request.form.get("aktif") == "1",
+        request.form.getlist("uzmanlik"),
+    )
+    if hata_yaniti is not None:
+        return hata_yaniti
+    flash("Analist oluşturuldu.")
+    return redirect(geri, code=303)
+
+
+@web.post("/yonetici/analistler/<int:analist_id>/aktiflik")
+def analist_aktifligi_isle(analist_id):
+    """Analisti aktif (aktif=1) ya da pasif (aktif=0) yapar. Kayıt silinmez."""
+    kullanici, hazir_yanit = yonetim_on_kontrol(post=True)
+    if hazir_yanit is not None:
+        return hazir_yanit
+    geri = url_for("web.analist_yonetimi")
+    istek = request.form.get("aktif")
+    if istek not in ("0", "1"):
+        return hata_sayfasi("Geçersiz istek", "Geçersiz aktiflik değeri.", geri, 422)
+    hata_yaniti = yonetim_islemini_calistir(geri, analist_aktifligini_degistir, analist_id, istek == "1")
+    if hata_yaniti is not None:
+        return hata_yaniti
+    flash("Analist etkinleştirildi." if istek == "1" else "Analist pasifleştirildi.")
+    return redirect(geri, code=303)
+
+
+@web.post("/yonetici/analistler/<int:analist_id>/uzmanlik")
+def analist_uzmanligi_isle(analist_id):
+    """Analistin uzmanlıklarını formdaki işaretli türlere eşitler (hiçbiri işaretli değilse uzmanlık kalmaz)."""
+    kullanici, hazir_yanit = yonetim_on_kontrol(post=True)
+    if hazir_yanit is not None:
+        return hazir_yanit
+    geri = url_for("web.analist_yonetimi")
+    hata_yaniti = yonetim_islemini_calistir(
+        geri, analist_uzmanliklarini_guncelle, analist_id, request.form.getlist("uzmanlik")
+    )
+    if hata_yaniti is not None:
+        return hata_yaniti
+    flash("Uzmanlıklar güncellendi.")
+    return redirect(geri, code=303)
+
+
+@web.get("/yonetici/yeniden-atama")
+def yeniden_atama_listesi():
+    kullanici, hazir_yanit = yonetim_on_kontrol()
+    if hazir_yanit is not None:
+        return hazir_yanit
+    try:
+        olaylar = yeniden_atanabilir_olaylari_getir(current_app.config["DATABASE_URL"])
+    except psycopg.Error as db_hatasi:
+        return veritabani_hatasi_sayfasi(db_hatasi)
+    return render_template("yeniden_atama_listesi.html", kullanici=kullanici, olaylar=olaylar)
+
+
+@web.get("/yonetici/olay/<int:olay_id>/yeniden-ata")
+def yeniden_atama_formu(olay_id):
+    kullanici, hazir_yanit = yonetim_on_kontrol()
+    if hazir_yanit is not None:
+        return hazir_yanit
+    geri = url_for("web.yeniden_atama_listesi")
+    try:
+        olay = yeniden_atanabilir_olay_getir(current_app.config["DATABASE_URL"], olay_id)
+        adaylar = uygun_analistleri_getir(current_app.config["DATABASE_URL"], olay_id)
+    except AnalistIslemHatasi as islem_hatasi:
+        return yonetim_hata_sayfasi(islem_hatasi, geri)
+    except psycopg.Error as db_hatasi:
+        return veritabani_hatasi_sayfasi(db_hatasi)
+    return render_template("yeniden_atama_formu.html", kullanici=kullanici, olay=olay, adaylar=adaylar)
+
+
+@web.post("/yonetici/olay/<int:olay_id>/yeniden-ata")
+def yeniden_atama_isle(olay_id):
+    """Olayı seçilen analiste verir. Formdan yalnızca csrf_token ve "analist_id" okunur; uygunluk (aktif, uzman,
+    5 açık olay sınırı, olay kapalı değil) olayi_yeniden_ata içinde TEK transaction'da yeniden denetlenir."""
+    kullanici, hazir_yanit = yonetim_on_kontrol(post=True)
+    if hazir_yanit is not None:
+        return hazir_yanit
+    geri = url_for("web.yeniden_atama_listesi")
+    analist_id = form_kimligi(request.form.get("analist_id"))
+    if analist_id is None:
+        return hata_sayfasi("Geçersiz seçim", "Lütfen bir analist seçin.", url_for(
+            "web.yeniden_atama_formu", olay_id=olay_id), 422)
+    hata_yaniti = yonetim_islemini_calistir(geri, olayi_yeniden_ata, olay_id, kullanici["id"], analist_id)
+    if hata_yaniti is not None:
+        return hata_yaniti
+    flash("Olay yeniden atandı.")
+    return redirect(geri, code=303)
 
 
 @web.after_request
