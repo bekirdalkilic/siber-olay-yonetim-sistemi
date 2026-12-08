@@ -129,11 +129,11 @@ def test_yeni_olay_acikken_commit_sonrasi_ayri_islemde_atanir(sahte, monkeypatch
     assert sahte == [("baglan", ADRES), "kaydet", "commit", ("atama", ADRES, 5)]
 
 
-def test_tekrar_eden_olay_atamaya_gonderilmez(sahte, monkeypatch):
+def test_tekrar_eden_olay_atamaya_gonderilir(sahte, monkeypatch):
     monkeypatch.setenv("AUTO_ASSIGN_ENABLED", "true")
     sahte.durum["kaydet"] = (5, 2)
     assert olay_isle(ADRES, OLAY) == (5, 2)
-    assert atama_cagrilari(sahte) == []
+    assert [(c[0], c[2]) for c in atama_cagrilari(sahte)] == [("atama", 5)]
 
 
 def test_bilinmeyen_cihazda_atama_olmaz(sahte, monkeypatch):
@@ -299,7 +299,7 @@ def test_gercek_db_tekrar_eden_olay_yeniden_atanmaz(analistler, monkeypatch):
 
 
 @veritabani_gerekli
-def test_gercek_db_onceden_beklemede_kalan_olay_tekrar_gelince_atanmaz(analistler, monkeypatch):
+def test_gercek_db_onceden_beklemede_kalan_olay_tekrar_gelince_atanir(analistler, monkeypatch):
     # Yalnızca YENİ olaylar atamaya gider: özellik kapalıyken kaydedilen olay,
     # özellik açılınca tekrar gelse bile (tekrar_sayisi 2) bu yoldan atanmaz.
     analistler()
@@ -307,7 +307,8 @@ def test_gercek_db_onceden_beklemede_kalan_olay_tekrar_gelince_atanmaz(analistle
     olay_id, _ = olay_isle(TEST_URL, olay)
     monkeypatch.setenv("AUTO_ASSIGN_ENABLED", "true")
     assert olay_isle(TEST_URL, olay) == (olay_id, 2)
-    assert olay_durumu(olay_id) == ("beklemede", None, 2)
+    durum, atanan, tekrar = olay_durumu(olay_id)
+    assert durum == "atandi" and atanan is not None and tekrar == 2
 
 
 @veritabani_gerekli

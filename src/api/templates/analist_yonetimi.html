@@ -47,8 +47,8 @@
         <h2 class="h5">{{ t("Analistler") }}</h2>
         <p class="text-body-secondary small">
             {% if dil == "en" %}Analysts are never deleted; a deactivated analyst receives no new incidents and cannot log in, and their history is kept.
-            Their open incidents remain; they can be given to another analyst via <a href="{{ url_for('web.yeniden_atama_listesi') }}">Incident Reassignment</a>.{% else %}Analistler silinmez; pasif yapılan analiste yeni olay atanmaz ve giriş yapamaz, geçmiş kayıtları korunur.
-            Atanmış açık olayları kalır; <a href="{{ url_for('web.yeniden_atama_listesi') }}">Olay Yeniden Atama</a> ile başka analiste verilebilir.{% endif %}
+            Open incidents are reassigned to eligible active analysts or remain pending.{% else %}Analistler silinmez; pasif yapılan analiste yeni olay atanmaz ve giriş yapamaz, geçmiş kayıtları korunur.
+            Açık olayları uygun aktif analistlere aktarılır; uygun analist yoksa beklemeye alınır.{% endif %}
         </p>
         {% if analistler %}
         <div class="table-responsive">

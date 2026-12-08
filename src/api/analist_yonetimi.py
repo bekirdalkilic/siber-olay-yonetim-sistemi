@@ -14,7 +14,7 @@ from scripts.kullanici_olustur import (
     parola_hatasi,
 )
 from src.api.oncelik import ONCELIK_PUANI_SQL, oncelik_puani, oncelik_seviyesi
-from src.api.atama import ANALIST_YETKISI, ATANDI, AZAMI_ACIK_OLAY, KAPATILDI
+from src.api.atama import ANALIST_YETKISI, ATANDI, AZAMI_ACIK_OLAY, KAPATILDI, olayi_ata
 
 YONETICI_YETKISI = 1
 INCELENIYOR = "inceleniyor"
@@ -218,20 +218,51 @@ def analist_olustur(database_url, kullanici_adi, parola, aktif_mi, uzmanliklar):
         raise AnalistIslemHatasi("kullanici_adi_var", "Bu kullanıcı adı zaten kullanılıyor.") from None
 
 
-def analist_aktifligini_degistir(database_url, analist_id, aktif_mi):
-    """Analisti aktif ya da pasif yapar. Kayıt SİLİNMEZ; olaylar, geçmiş ve uzmanlıklar aynen kalır.
-
-    Yalnızca analist (yetki 0) bulunur: yönetici hesabı bu yoldan pasifleştirilemez (analist_bulunamadi).
-    Pasif analiste yeni olay atanmaz; oturumu bir sonraki istekte kapanır. Zaten atanmış açık olayları kalır
-    (yönetici bunları yeniden atayabilir).
-    """
+def analist_aktifligini_degistir(database_url, analist_id, aktif_mi, yonetici_id=None):
+    """Pasif analistin açık olaylarını uygun aktif analistlere aktarır."""
     analist_id = _kimlik_dogrula(analist_id, "analist_bulunamadi", "Analist bulunamadı.")
     if not isinstance(aktif_mi, bool):
         raise ValueError("aktif_mi bool olmalı")
+
     with psycopg.connect(database_url, connect_timeout=5) as conn:
         with conn.cursor() as cur:
             analisti_kilitle(cur, analist_id)
             cur.execute(AKTIFLIK_SORGUSU, (aktif_mi, analist_id, ANALIST_YETKISI))
+
+            if aktif_mi:
+                return
+
+            cur.execute("""
+                UPDATE olaylar
+                SET atanan_id = NULL, durum = 'beklemede'
+                WHERE atanan_id = %s
+                  AND durum IN ('atandi', 'inceleniyor')
+                RETURNING id
+            """, (analist_id,))
+
+            olay_idleri = sorted(satir[0] for satir in cur.fetchall())
+
+            if not olay_idleri:
+                return
+
+            cur.execute(YONETICI_SORGUSU, (yonetici_id,))
+            yonetici = cur.fetchone()
+            if yonetici is None or yonetici[0] != YONETICI_YETKISI or not yonetici[1]:
+                raise AnalistIslemHatasi("yetkisiz", "Bu işlem için yetkiniz yok.")
+
+            for olay_id in olay_idleri:
+                yeni_id = olayi_ata(cur, olay_id)
+
+                aciklama = (
+                    f"Analist {analist_id} pasiflestirildi. "
+                    + (f"Yeni analist ID: {yeni_id}" if yeni_id is not None
+                       else "Uygun analist yok; olay beklemede.")
+                )
+
+                cur.execute(HAREKET_SORGUSU, (
+                    olay_id, yonetici_id, YENIDEN_ATANDI, aciklama
+                ))
+                cur.fetchone()
 
 
 def analist_uzmanliklarini_guncelle(database_url, analist_id, uzmanliklar):

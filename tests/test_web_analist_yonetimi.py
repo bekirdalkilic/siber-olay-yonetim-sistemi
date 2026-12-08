@@ -268,7 +268,7 @@ def test_bilinmeyen_hata_kodu_sessizce_gecmez(yonetici, sistem):
 def test_aktiflik_degeri_bool_olarak_iletilir(yonetici, sistem, deger, beklenen):
     yanit = yonetici.post("/yonetici/analistler/2/aktiflik", data={"csrf_token": csrf(yonetici), "aktif": deger})
     assert yanit.status_code == 303
-    assert sistem.yazan_cagrilar() == [("aktiflik", (DB_ADRESI, 2, beklenen))]
+    assert sistem.yazan_cagrilar() == [("aktiflik", (DB_ADRESI, 2, beklenen, 1))]
 
 
 @pytest.mark.parametrize("deger", [None, "", "2", "true", "-1", "0 "])

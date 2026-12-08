@@ -4,7 +4,13 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>{% block baslik %}{{ t("Giriş") }}{% endblock %} · {{ t("Olay Yönetimi") }}</title>
+
   <link rel="stylesheet" href="{{ url_for('static', filename='vendor/bootstrap/css/bootstrap.min.css') }}">
+
+{% if request.path == '/yonetici' %}
+<meta http-equiv="refresh" content="1">
+{% endif %}
+
 </head>
 {% macro dil_secici(koyu) %}
   <form method="post" action="{{ url_for('web.dil_degistir') }}" class="d-inline-flex align-items-center gap-1 m-0" aria-label="{{ t('Dil') }}">

@@ -281,7 +281,7 @@ def test_acik_olaylarda_eski_tekillestirme_davranisi_korunur(ortam, onceki):
         # Otomatik atama zaten çalışmış olabilir: durumu açıkça kurduk.
     sonuc = al(ortam, tespit(ip, 12))
     d = durum(olay_id)
-    assert sonuc == (olay_id, 2) and (d[0], d[1]) == (onceki, None if onceki == "beklemede" else a)
+    assert sonuc == (olay_id, 2) and (d[0], d[1]) == ("atandi" if onceki == "beklemede" else onceki, a)
     assert "yeniden_acildi" not in [x[0] for x in gecmis(olay_id)]
 
 

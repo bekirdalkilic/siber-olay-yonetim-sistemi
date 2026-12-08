@@ -502,7 +502,7 @@ def analist_aktifligi_isle(analist_id):
     istek = request.form.get("aktif")
     if istek not in ("0", "1"):
         return hata_sayfasi("Geçersiz istek", "Geçersiz aktiflik değeri.", geri, 422)
-    hata_yaniti = yonetim_islemini_calistir(geri, analist_aktifligini_degistir, analist_id, istek == "1")
+    hata_yaniti = yonetim_islemini_calistir(geri, analist_aktifligini_degistir, analist_id, istek == "1", kullanici["id"])
     if hata_yaniti is not None:
         return hata_yaniti
     flash("Analist etkinleştirildi." if istek == "1" else "Analist pasifleştirildi.")

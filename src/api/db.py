@@ -293,8 +293,8 @@ def olay_isle(database_url, olay):
     Kayıt hataları psycopg.Error olarak yukarı (app.py'ye) fırlar.
 
     2. işlem (otomatik atama): kayıt COMMIT EDİLDİKTEN SONRA, AYRI bağlantı ve işlemle yapılır.
-    Yalnızca AUTO_ASSIGN_ENABLED açıksa ve olay YENİ eklendiyse (tekrar_sayisi == 1) ya da kapatılmış olay bu
-    istekte YENİDEN AÇILDIYSA çalışır; diğer tekrar eden olaylar yeniden atanmaz. Atama hatası olayı etkilemez (olayi_otomatik_ata).
+    AUTO_ASSIGN_ENABLED açıksa her tespitte atama denenir.
+    Atama fonksiyonu yalnızca beklemedeki olayları atar. Atama hatası olayı etkilemez (olayi_otomatik_ata).
     Dönüş değeri atamadan bağımsızdır.
     """
     with psycopg.connect(database_url, connect_timeout=5) as conn:
@@ -306,7 +306,7 @@ def olay_isle(database_url, olay):
     # with bloğu bitti: olay kaydı COMMIT edildi ve bağlantı kapandı. Buradan sonraki hiçbir
     # hata kaydı geri alamaz.
     olay_id, tekrar_sayisi = sonuc
-    if (tekrar_sayisi == 1 or getattr(sonuc, "yeniden_acildi", False)) and otomatik_atama_acik_mi():
+    if otomatik_atama_acik_mi():
         olayi_otomatik_ata(database_url, olay_id)
     return sonuc
 

@@ -315,19 +315,26 @@ def test_sql_enjeksiyon_denemesi_kullanici_adinda_reddedilir(sistem):
 # ----- aktif / pasif -----
 
 @sql_testi
-def test_pasiflestirme_kaydi_silmez_olay_ve_gecmisi_korur(sistem):
+@pytest.mark.parametrize("uygun_var", [True, False])
+def test_pasiflestirme_kaydi_silmez_olay_ve_gecmisi_korur(sistem, uygun_var):
     analist, ad = sistem.kullanici()
     yonetici, _ = sistem.kullanici(yetki=1, uzmanlik=())
+    hedef = sistem.kullanici(uzmanlik=(SSH,))[0] if uygun_var else None
+    sistem.kullanici(uzmanlik=(PORT,))
+    sistem.kullanici(aktif=False, uzmanlik=(SSH,))
+    kapali = sistem.olay(SSH, analist, "kapatildi")
     olay = sistem.olay(SSH, analist, "inceleniyor")
     with psycopg.connect(ADMIN_URL) as conn:
         conn.execute("INSERT INTO olay_hareketleri (olay_id, kullanici_id, islem_turu) VALUES (%s, %s, 'incelemeye_baslandi')",
                      (olay, analist))
-    analist_aktifligini_degistir(TEST_URL, analist, False)
+    analist_aktifligini_degistir(TEST_URL, analist, False, yonetici)
     assert kullanici_getir(TEST_URL, analist) is None
     with psycopg.connect(ADMIN_URL) as conn:
         assert conn.execute("SELECT aktif_mi FROM kullanicilar WHERE id = %s", (analist,)).fetchone() == (False,)
-    assert olay_oku(olay) == (analist, "inceleniyor")                  # olay hâlâ analistte
-    assert [h[0] for h in hareketler(olay)] == ["incelemeye_baslandi"]  # geçmiş duruyor
+    assert olay_oku(olay) == (hedef, "atandi" if uygun_var else "beklemede")
+    assert olay_oku(kapali) == (analist, "kapatildi")                  # olay hâlâ analistte
+    assert [h[0] for h in hareketler(olay)] == ["incelemeye_baslandi", "yeniden_atandi"]
+    assert hareketler(olay)[-1][1] == yonetici  # geçmiş duruyor
     assert uzmanliklar_oku(analist) == [PORT, SSH]                      # uzmanlık da duruyor
     analist_aktifligini_degistir(TEST_URL, analist, True)
     assert kullanici_getir(TEST_URL, analist) is not None
